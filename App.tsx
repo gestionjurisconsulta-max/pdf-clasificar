@@ -8,9 +8,9 @@ import { getHealth } from './services/apiClient';
  *
  * - `servidor`: varios Excel y varios PDF a la vez, separa facturas de
  *   albaranes y guarda el histórico. Es lo que se usa en el VPS.
- * - `local`: un solo PDF, con miniaturas para revisar, rotar, borrar y agrupar
- *   páginas a mano. Todo ocurre en el navegador y el fichero no sale del
- *   equipo. Sigue siendo la opción cuando hace falta ojo humano.
+ * - `local`: uno o varios PDF, con miniaturas para revisar, rotar, borrar y
+ *   agrupar páginas a mano. Todo ocurre en el navegador y los ficheros no salen
+ *   del equipo. Sigue siendo la opción cuando hace falta ojo humano.
  */
 type Mode = 'servidor' | 'local';
 
@@ -71,7 +71,7 @@ const App: React.FC = () => {
       </button>
       <button
         onClick={() => choose('local')}
-        title="Un PDF, con revisión visual página a página"
+        title="Uno o varios PDF, con revisión visual página a página"
         className={`px-3 py-2 rounded-lg text-[11px] font-semibold uppercase tracking-wide transition-all ${mode === 'local' ? 'bg-white shadow-sm text-brand-600' : 'text-slate-500 hover:text-slate-600'}`}
       >
         <i className="fas fa-laptop mr-1.5"></i>Local

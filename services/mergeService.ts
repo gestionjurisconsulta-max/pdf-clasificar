@@ -1,7 +1,9 @@
-import { PDFDocument, degrees } from 'pdf-lib';
+import { PDFDocument, PDFPage, degrees } from 'pdf-lib';
 
 export interface PageSelection {
-  /** Índice 0-based de la página en el PDF original. */
+  /** Posición en `sources` del PDF del que sale la página. */
+  source: number;
+  /** Índice 0-based de la página dentro de ese PDF. */
   index: number;
   /** Grados en sentido horario: 0, 90, 180 o 270. */
   rotation: number;
@@ -15,7 +17,9 @@ export const loadSourcePdf = async (originalPdfBuffer: ArrayBuffer): Promise<PDF
 };
 
 /**
- * Extrae las páginas indicadas del PDF de origen, en ese orden, a un PDF nuevo.
+ * Extrae las páginas indicadas a un PDF nuevo, en ese orden. Pueden venir de
+ * varios PDF de origen: una factura puede llegar repartida en dos ficheros y el
+ * usuario unir sus hojas a mano.
  *
  * El tipo precisa `ArrayBuffer` en vez del `Uint8Array` a secas que declara
  * pdf-lib: desde TypeScript 5.7 un array tipado lleva su buffer en el tipo, y
@@ -24,11 +28,20 @@ export const loadSourcePdf = async (originalPdfBuffer: ArrayBuffer): Promise<PDF
  * local no compilaba por eso. pdf-lib nunca devuelve memoria compartida, así
  * que esto sólo afina el tipo; no cambia lo que pasa en tiempo de ejecución.
  */
-export const createMergedPdf = async (sourcePdf: PDFDocument, pages: PageSelection[]): Promise<Uint8Array<ArrayBuffer>> => {
+export const createMergedPdf = async (sources: PDFDocument[], pages: PageSelection[]): Promise<Uint8Array<ArrayBuffer>> => {
   const newPdf = await PDFDocument.create();
 
-  const copiedPages = await newPdf.copyPages(sourcePdf, pages.map(p => p.index));
-  copiedPages.forEach((copiedPage, i) => {
+  // Una sola copia por PDF de origen, y no una por página: `copyPages` sólo
+  // comparte las fuentes e imágenes comunes entre las páginas de una misma
+  // llamada, y página a página las repetiría en el resultado.
+  const copied: PDFPage[] = [];
+  for (const source of new Set(pages.map(p => p.source))) {
+    const positions = pages.flatMap((p, i) => p.source === source ? [i] : []);
+    const copies = await newPdf.copyPages(sources[source], positions.map(i => pages[i].index));
+    copies.forEach((copy, k) => { copied[positions[k]] = copy; });
+  }
+
+  copied.forEach((copiedPage, i) => {
     const rotation = pages[i].rotation;
     if (rotation) {
       // setRotation reemplaza la rotación original de la página; se suma para

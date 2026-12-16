@@ -30,10 +30,17 @@ export interface RenderOptions {
 // pero sólo se paga en los PDF escaneados, que son justo los que lo necesitan.
 const OCR_SCALE = 2.8;
 
+// Un solo worker para todos los documentos. Si no se le pasa ninguno, pdf.js
+// arranca uno por PDF y lo mantiene vivo mientras el documento siga abierto: con
+// varias decenas de ficheros subidos a la vez serían otros tantos procesos.
+let sharedWorker: pdfjs.PDFWorker | null = null;
+
 export const loadPdfDocument = async (file: File): Promise<pdfjs.PDFDocumentProxy> => {
   const arrayBuffer = await file.arrayBuffer();
+  sharedWorker ??= new pdfjs.PDFWorker();
   return await pdfjs.getDocument({
     data: arrayBuffer,
+    worker: sharedWorker,
     wasmUrl: `${PDFJS_ASSETS}wasm/`,
     cMapUrl: `${PDFJS_ASSETS}cmaps/`,
     cMapPacked: true,

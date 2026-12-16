@@ -31,7 +31,9 @@ export interface ProcessedInvoice {
   cif: string;
   /** Tipo de documento, para separar facturas de albaranes en carpetas. */
   docType: DocumentType;
-  pages: { index: number; rotation: number }[];
+  /** Hojas del documento: `source` es el PDF subido del que sale cada una e
+   * `index` su posición dentro de ese PDF. */
+  pages: { source: number; index: number; rotation: number }[];
 }
 
 export enum ProcessingStep {

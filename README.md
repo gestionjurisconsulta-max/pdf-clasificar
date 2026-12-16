@@ -10,7 +10,7 @@ Servidor cuando la API responde y en Local cuando no.
 | | Servidor | Local |
 |---|---|---|
 | Dónde se procesa | En el backend (Python) | En tu navegador |
-| Cuántos ficheros | Varios Excel y varios PDF a la vez | Un PDF |
+| Cuántos ficheros | Varios Excel y varios PDF a la vez | Un Excel y uno o varios PDF a la vez |
 | Separa albaranes | Sí | No |
 | Revisión visual | No | Sí: miniaturas, rotar, borrar, agrupar |
 | Histórico | No: se borra al descargar el ZIP | No, se pierde al recargar |
@@ -73,10 +73,13 @@ vhost, cortafuegos y qué mirar cuando algo falla— están en
    tener una columna con el CIF/NIF y otra con el nombre. Se detectan por el
    nombre de la cabecera (`CIF`, `NIF`, `Cliente`, `Razón social`…) y, si no hay
    cabecera reconocible, inspeccionando el contenido de las primeras filas.
-2. **Documento** — subes el PDF. Se genera una miniatura por página.
+2. **Documentos** — subes uno o varios PDF a la vez. Se genera una miniatura por
+   página. Con varios, cada uno conserva su numeración y el nombre de los
+   ficheros de salida dice de qué PDF viene cada documento.
 3. **Organizador** — puedes rotar, borrar y agrupar páginas. Dos páginas de la
    misma factura se unen seleccionándolas y pulsando *Unir*, o escribiendo el
-   mismo ID manual en ambas.
+   mismo ID manual en ambas. *Añadir PDF* suma más ficheros —por ejemplo, de otra
+   carpeta— sin perder lo ya organizado.
 4. **División** — con el motor local, primero se detectan las facturas de varias
    hojas (ver abajo). Después cada bloque se analiza para averiguar a qué
    cliente pertenece y se exporta como PDF independiente, en una carpeta por

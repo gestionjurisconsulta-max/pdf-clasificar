@@ -5,9 +5,9 @@ import { pdfPageToImage, extractTextLocally, loadPdfDocument } from './services/
 import { createMergedPdf, loadSourcePdf } from './services/mergeService';
 import { analyzeInvoicePage } from './services/geminiService';
 import { canonicalForm, findMatchingCompany } from './services/matchingService';
-import { sanitizeName } from './services/fileNameService';
+import { sanitizeName, sourceTags } from './services/fileNameService';
 import { DEFAULT_CIF_REGEX, DEFAULT_INVOICE_REGEX, extractInvoiceNumber } from './services/invoiceNumberService';
-import { groupByContinuation, groupByContinuationFlags } from './services/continuationService';
+import { ContinuationGroup, groupByContinuation, groupByContinuationFlags } from './services/continuationService';
 import { readHeaderDoc } from './services/headerDocService';
 import { Company, DocumentType, InvoicePageData, ProcessedInvoice, ProcessingStep, LearningData } from './types';
 import { detectDocumentType } from './services/documentTypeService';
@@ -60,6 +60,29 @@ const withTimeout = <T,>(promise: Promise<T>, ms: number, message: string): Prom
 const errorMessage = (err: unknown): string =>
   err instanceof Error ? err.message : String(err);
 
+const PDF_ENGINE_STUCK = "El motor PDF no responde. Suele deberse a que el servidor no sirve el worker de pdf.js con el tipo MIME correcto: abre la app con 'npm run dev' o 'npm run preview'.";
+
+/** Uno de los PDF subidos, abierto con las dos librerías que lo usan. */
+interface PdfSource {
+  name: string;
+  /** Con el nombre, delata que se vuelve a añadir el mismo fichero. */
+  size: number;
+  /** Para miniaturas, visor y lectura del texto. Se abre una vez y se reutiliza. */
+  view: Awaited<ReturnType<typeof loadPdfDocument>>;
+  /** Para extraer las hojas al dividir. */
+  source: Awaited<ReturnType<typeof loadSourcePdf>>;
+}
+
+type PageItem = InvoicePageData & {
+  thumb: string;
+  /** Identifica la hoja entre TODOS los PDF subidos. No es un número de página. */
+  index: number;
+  /** Posición de su PDF en `pdfSources`. */
+  source: number;
+  /** Índice 0-based de la hoja dentro de su PDF: el número que ve el usuario. */
+  pageIndex: number;
+};
+
 // Revocar el object URL justo después de `click()` aborta la descarga en
 // algunos navegadores: se deja un margen y se ancla el <a> al documento, que
 // Firefox exige para que el click tenga efecto.
@@ -82,7 +105,7 @@ interface LocalWorkspaceProps {
 
 const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
   const [excelFile, setExcelFile] = useState<File | null>(null);
-  const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [pdfSources, setPdfSources] = useState<PdfSource[]>([]);
   const [learningFile, setLearningFile] = useState<File | null>(null);
   const [dirHandle, setDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [companies, setCompanies] = useState<Company[]>([]);
@@ -95,7 +118,7 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
   });
 
   const [step, setStep] = useState<ProcessingStep>(ProcessingStep.IDLE);
-  const [pages, setPages] = useState<(InvoicePageData & { thumb: string; index: number })[]>([]);
+  const [pages, setPages] = useState<PageItem[]>([]);
   const [useAI, setUseAI] = useState(false);
   // Une automáticamente las hojas que no son una factura por sí solas.
   // Sólo aplica al motor local: es el único que dispone del texto.
@@ -104,7 +127,7 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
   const [detailedLogs, setDetailedLogs] = useState<string[]>([]);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [isGeneratingThumbs, setIsGeneratingThumbs] = useState(false);
-  const [thumbError, setThumbError] = useState<string | null>(null);
+  const [pdfErrors, setPdfErrors] = useState<string[]>([]);
   const [excelError, setExcelError] = useState<string | null>(null);
   const [processError, setProcessError] = useState<string | null>(null);
   const [wasCancelled, setWasCancelled] = useState(false);
@@ -121,7 +144,7 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
     textoBoton: string;
     accion: () => void;
   } | null>(null);
-  const [zoomPage, setZoomPage] = useState<{ image: string; index: number } | null>(null);
+  const [zoomPage, setZoomPage] = useState<{ image: string; page: PageItem } | null>(null);
   const [isZoomLoading, setIsZoomLoading] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1);
   // Hueco disponible para la hoja y tamaño real de la imagen. Hacen falta para
@@ -137,9 +160,6 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
   const stopProcessingRef = useRef(false);
   const stopProcessing = useCallback(() => { stopProcessingRef.current = true; }, []);
   const logsContainerRef = useRef<HTMLDivElement>(null);
-  // El documento pdf.js se reutiliza entre las miniaturas, el visor y el
-  // proceso final en vez de volver a parsear el fichero cada vez.
-  const pdfDocRef = useRef<Awaited<ReturnType<typeof loadPdfDocument>> | null>(null);
 
   useEffect(() => {
     if (logsContainerRef.current) {
@@ -233,57 +253,116 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
     );
   };
 
+  // Sirve para la subida inicial y para «Añadir PDF» desde el organizador: lo que
+  // entra se suma a lo que haya, sin tocar las hojas ya giradas, unidas o borradas.
   const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    // El selector devuelve los ficheros en un orden que depende del sistema y de
+    // cómo se hayan marcado; por nombre, el organizador sale siempre igual.
+    let files = Array.from(e.target.files ?? [])
+      .sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true }));
+    // `files` es ya una copia: vaciar el input no la toca.
+    e.target.value = '';
 
-    // Libera el worker y los buffers del PDF anterior. En pdf.js 6 `destroy()`
-    // vive en el loadingTask, no en el propio documento.
-    pdfDocRef.current?.loadingTask.destroy().catch(() => {});
-    pdfDocRef.current = null;
+    // Repetir un PDF duplicaría sus facturas en la carpeta del cliente. No se
+    // prohíbe, porque es también la forma de recuperar una hoja eliminada.
+    const isLoaded = (f: File) => pdfSources.some(p => p.name === f.name && p.size === f.size);
+    const repeated = files.filter(isLoaded);
+    if (repeated.length > 0 && !window.confirm(
+      `Ya está en el organizador:\n\n${repeated.map(f => f.name).join('\n')}\n\nSi lo añades otra vez, sus documentos saldrán duplicados. ¿Añadirlo de todas formas?`
+    )) {
+      files = files.filter(f => !isLoaded(f));
+    }
+    if (files.length === 0) return;
 
-    setPdfFile(file);
     setStep(ProcessingStep.PREVIEW);
     setIsGeneratingThumbs(true);
-    setThumbError(null);
-    setPages([]);
-    addLog("Generando miniaturas del PDF...");
+    setPdfErrors([]);
+    setProgress({ current: 0, total: 0 });
+    addLog(files.length === 1 ? "Generando miniaturas del PDF..." : `Generando miniaturas de ${files.length} PDF...`);
+
+    // Un PDF que falla se queda fuera con su aviso; los demás siguen adelante.
+    const fail = (file: File, msg: string) => {
+      addLog(`Error al leer ${file.name}: ${msg}`);
+      setPdfErrors(prev => [...prev, `${file.name}: ${msg}`]);
+    };
+
     try {
-      // Si el worker de pdf.js no se puede cargar (p.ej. un servidor estático
-      // que devuelve el .mjs como text/plain), getDocument() no resuelve ni
-      // rechaza nunca. Sin este límite la pantalla se quedaría en blanco.
-      const pdfDoc = await withTimeout(
-        loadPdfDocument(file),
-        60000,
-        "El motor PDF no responde. Suele deberse a que el servidor no sirve el worker de pdf.js con el tipo MIME correcto: abre la app con 'npm run dev' o 'npm run preview'."
-      );
-      pdfDocRef.current = pdfDoc;
-      const count = pdfDoc.numPages;
-      setProgress({ current: 0, total: count });
-      const newPages: (InvoicePageData & { thumb: string; index: number })[] = [];
-      for (let i = 0; i < count; i++) {
-        const thumb = await pdfPageToImage(pdfDoc, i, {
-          scale: THUMB_SCALE,
-          mimeType: 'image/jpeg',
-          quality: THUMB_QUALITY
-        });
-        // `isSelected` arranca en false y no sin definir: su casilla lee ese
-        // campo, y un input que pasa de undefined a un valor deja de ser no
-        // controlado a mitad de vida, que es justo lo que React reprocha.
-        newPages.push({ index: i, thumb, rotation: 0, manualReference: '', invoiceNumber: '', cif: '', isContinuation: false, isSelected: false });
-        if (i % 5 === 0 || i === count - 1) setPages([...newPages]);
-        setProgress(p => ({ ...p, current: i + 1 }));
+      // Primero se abren todos, que es rápido, para saber cuántas hojas hay en
+      // total antes de empezar con las miniaturas.
+      const opened: { file: File; pdf: PdfSource }[] = [];
+      for (const file of files) {
+        try {
+          // Si el worker de pdf.js no se puede cargar (p.ej. un servidor estático
+          // que devuelve el .mjs como text/plain), getDocument() no resuelve ni
+          // rechaza nunca. Sin este límite la pantalla se quedaría en blanco.
+          const view = await withTimeout(loadPdfDocument(file), 60000, PDF_ENGINE_STUCK);
+          // Se abre también aquí, y no al dividir, porque pdf-lib rechaza PDF que
+          // pdf.js sí muestra (los protegidos): uno solo echaría a perder al
+          // final el trabajo hecho con todos los demás.
+          const source = await file.arrayBuffer().then(loadSourcePdf).catch(err => {
+            view.loadingTask.destroy().catch(() => {});
+            throw err;
+          });
+          opened.push({ file, pdf: { name: file.name, size: file.size, view, source } });
+        } catch (err) {
+          const msg = errorMessage(err);
+          const isProtected = /encrypted|password/i.test(msg);
+          fail(file, isProtected ? 'está protegido. Quítale la protección y vuelve a subirlo.' : msg);
+          // El motor es el mismo para todos: si no responde, tampoco lo hará con
+          // los siguientes, y cada uno costaría otro minuto de espera.
+          if (msg === PDF_ENGINE_STUCK) break;
+        }
       }
-      addLog(`${count} páginas listas.`);
-    } catch (err) {
-      const msg = errorMessage(err);
-      addLog(`Error al generar miniaturas: ${msg}`);
-      setThumbError(msg);
+
+      setPdfSources(prev => [...prev, ...opened.map(o => o.pdf)]);
+      setProgress({ current: 0, total: opened.reduce((sum, o) => sum + o.pdf.view.numPages, 0) });
+
+      // Las hojas nuevas se van sumando por tandas en vez de reescribir la lista
+      // entera: así no se pisa lo que el usuario toque mientras tanto.
+      let tanda: PageItem[] = [];
+      const flush = () => {
+        const nuevas = tanda;
+        tanda = [];
+        setPages(prev => [...prev, ...nuevas]);
+      };
+
+      const firstSource = pdfSources.length;
+      const firstIndex = Math.max(-1, ...pages.map(p => p.index)) + 1;
+      let added = 0;
+      for (const [k, { file, pdf }] of opened.entries()) {
+        const count = pdf.view.numPages;
+        let loaded = 0;
+        try {
+          for (let i = 0; i < count; i++) {
+            const thumb = await pdfPageToImage(pdf.view, i, {
+              scale: THUMB_SCALE,
+              mimeType: 'image/jpeg',
+              quality: THUMB_QUALITY
+            });
+            // `isSelected` arranca en false y no sin definir: su casilla lee ese
+            // campo, y un input que pasa de undefined a un valor deja de ser no
+            // controlado a mitad de vida, que es justo lo que React reprocha.
+            tanda.push({ index: firstIndex + added, source: firstSource + k, pageIndex: i, thumb, rotation: 0, manualReference: '', invoiceNumber: '', cif: '', isContinuation: false, isSelected: false });
+            added++;
+            loaded++;
+            if (i % 5 === 0 || i === count - 1) flush();
+            setProgress(p => ({ ...p, current: p.current + 1 }));
+          }
+        } catch (err) {
+          flush();
+          fail(file, `${errorMessage(err)} (sólo se han cargado ${loaded} de sus ${count} hojas).`);
+        }
+      }
+      addLog(`${added} páginas listas.`);
     } finally {
       setIsGeneratingThumbs(false);
-      e.target.value = '';
     }
   };
+
+  // Con un solo PDF basta el número de hoja; con varios hay que decir de cuál.
+  const severalPdfs = pdfSources.length > 1;
+  const pageName = (p: PageItem) =>
+    `#${p.pageIndex + 1}${severalPdfs ? ` de ${pdfSources[p.source].name}` : ''}`;
 
   const enableAI = () => {
     if (useAI) return;
@@ -297,9 +376,9 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
   };
 
   const rotatePage = (idx: number) => setPages(prev => prev.map(p => p.index === idx ? { ...p, rotation: ((p.rotation || 0) + 90) % 360 } : p));
-  const deletePage = (idx: number) => {
-    setPages(prev => prev.filter(p => p.index !== idx));
-    addLog(`Página #${idx + 1} eliminada.`);
+  const deletePage = (page: PageItem) => {
+    setPages(prev => prev.filter(p => p.index !== page.index));
+    addLog(`Página ${pageName(page)} eliminada.`);
   };
   const deleteSelectedPages = () => {
     const selectedCount = pages.filter(p => p.isSelected).length;
@@ -311,12 +390,12 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
   // Lo que el usuario tiene que confirmar antes de perder hojas. El PDF de
   // origen no se toca, pero el organizador no guarda lo borrado: recuperarlo
   // obliga a volver a subir el fichero y a rehacer las agrupaciones.
-  const confirmarEliminarPagina = (idx: number, alBorrar?: () => void) => setConfirmacion({
-    titulo: `Eliminar la hoja #${idx + 1}`,
+  const confirmarEliminarPagina = (page: PageItem, alBorrar?: () => void) => setConfirmacion({
+    titulo: `Eliminar la hoja ${pageName(page)}`,
     mensaje: 'No saldrá en ningún PDF al dividir. El fichero original no se toca, '
       + 'pero para recuperarla tendrás que volver a subirlo.',
     textoBoton: 'Eliminar la hoja',
-    accion: () => { deletePage(idx); alBorrar?.(); },
+    accion: () => { deletePage(page); alBorrar?.(); },
   });
 
   const confirmarEliminarSeleccionadas = () => {
@@ -361,19 +440,17 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
 
   // El visor renderiza su propia imagen a resolución alta: las miniaturas del
   // estado son deliberadamente pequeñas y se verían pixeladas al ampliarlas.
-  const openZoom = async (pageIndex: number) => {
-    const doc = pdfDocRef.current;
-    if (!doc) return;
+  const openZoom = async (page: PageItem) => {
     setIsZoomLoading(true);
     setZoomLevel(1);
     // Sin esto, la hoja nueva se dibujaría un instante con las medidas de la
     // anterior, hasta que su imagen termine de cargar.
     setZoomNatural({ w: 0, h: 0 });
     try {
-      const image = await pdfPageToImage(doc, pageIndex, { scale: ZOOM_SCALE, mimeType: 'image/jpeg', quality: 0.9 });
-      setZoomPage({ image, index: pageIndex });
+      const image = await pdfPageToImage(pdfSources[page.source].view, page.pageIndex, { scale: ZOOM_SCALE, mimeType: 'image/jpeg', quality: 0.9 });
+      setZoomPage({ image, page });
     } catch (err) {
-      addLog(`No se ha podido ampliar la página #${pageIndex + 1}: ${errorMessage(err)}`);
+      addLog(`No se ha podido ampliar la página ${pageName(page)}: ${errorMessage(err)}`);
     } finally {
       setIsZoomLoading(false);
     }
@@ -381,7 +458,7 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
 
   const processAndDivide = async () => {
     if (companies.length === 0) return alert("Sube primero el Excel de clientes.");
-    if (!pdfFile) return alert("Sube primero el PDF a clasificar.");
+    if (pdfSources.length === 0) return alert("Sube primero el PDF a clasificar.");
     if (pages.length === 0) return alert("No queda ninguna página que procesar.");
 
     stopProcessingRef.current = false;
@@ -395,11 +472,30 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
     let cancelled = false;
 
     try {
-      const pdfBuffer = await pdfFile.arrayBuffer();
-      const pdfDoc = pdfDocRef.current ?? await loadPdfDocument(pdfFile);
-      pdfDocRef.current = pdfDoc;
+      const readText = (p: PageItem) => extractTextLocally(pdfSources[p.source].view, p.pageIndex);
+      const renderForAI = (p: PageItem) =>
+        pdfPageToImage(pdfSources[p.source].view, p.pageIndex, { scale: AI_SCALE, mimeType: 'image/png' });
       const processedIndices = new Set<number>();
-      const batches: (InvoicePageData & { thumb: string; index: number })[][] = [];
+      const batches: PageItem[][] = [];
+
+      // Cada PDF se agrupa por separado y con su propia numeración: la primera
+      // hoja de un fichero nunca continúa la última del anterior, aunque no
+      // traiga ni número ni CIF.
+      const groupEachPdf = (hojas: PageItem[], group: (delPdf: PageItem[]) => ContinuationGroup[]) => {
+        let facturas = 0;
+        let unidas = 0;
+        pdfSources.forEach((pdf, source) => {
+          const byPageIndex = new Map(hojas.filter(p => p.source === source).map(p => [p.pageIndex, p]));
+          for (const grupo of group([...byPageIndex.values()])) {
+            const batch = grupo.indices.map(i => byPageIndex.get(i)!);
+            batches.push(batch);
+            batch.forEach(p => processedIndices.add(p.index));
+            grupo.notes.forEach(n => { addLog(`>>> ${severalPdfs ? `[${pdf.name}] ` : ''}${n}`, true); unidas++; });
+            facturas++;
+          }
+        });
+        return { facturas, unidas };
+      };
 
       const uniqueGroups = Array.from(new Set(pages.filter(p => p.groupId).map(p => p.groupId)));
       uniqueGroups.forEach(gid => {
@@ -432,9 +528,9 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
           if (stopProcessingRef.current) { cancelled = true; break; }
           const page = sueltas[i];
           try {
-            textCache.set(page.index, await extractTextLocally(pdfDoc, page.index));
+            textCache.set(page.index, await readText(page));
           } catch (e) {
-            addLog(`No se ha podido leer la página ${page.index + 1}: ${errorMessage(e)}`);
+            addLog(`No se ha podido leer la página ${pageName(page)}: ${errorMessage(e)}`);
           }
           setProgress(p => ({ ...p, current: i + 1 }));
         }
@@ -445,22 +541,14 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
       // en vez de arrastrarla a la factura anterior por error.
       const legibles = sueltas.filter(p => textCache.has(p.index));
       if (legibles.length > 0) {
-        const byIndex = new Map(sueltas.map(p => [p.index, p]));
-        const grupos = groupByContinuation(
-          legibles.map(p => ({ index: p.index, text: textCache.get(p.index) ?? '' })),
+        const { facturas, unidas } = groupEachPdf(legibles, delPdf => groupByContinuation(
+          delPdf.map(p => ({ index: p.pageIndex, text: textCache.get(p.index) ?? '' })),
           learning.patterns.invoiceRegex,
           learning.patterns.cifRegex
-        );
-
-        let unidas = 0;
-        for (const grupo of grupos) {
-          batches.push(grupo.indices.map(idx => byIndex.get(idx)!));
-          grupo.indices.forEach(idx => processedIndices.add(idx));
-          grupo.notes.forEach(n => { addLog(`>>> ${n}`, true); unidas++; });
-        }
+        ));
 
         addLog(unidas > 0
-          ? `${unidas} página(s) unidas automáticamente a la factura anterior: ${grupos.length} facturas a partir de ${legibles.length} hojas.`
+          ? `${unidas} página(s) unidas automáticamente a la factura anterior: ${facturas} facturas a partir de ${legibles.length} hojas.`
           : `Ninguna página parece continuación: ${legibles.length} facturas de una hoja.`);
       }
 
@@ -478,30 +566,21 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
           if (stopProcessingRef.current) { cancelled = true; break; }
           const page = sueltas[i];
           try {
-            const aiImage = await pdfPageToImage(pdfDoc, page.index, { scale: AI_SCALE, mimeType: 'image/png' });
-            aiCache.set(page.index, await analyzeInvoicePage(aiImage));
+            aiCache.set(page.index, await analyzeInvoicePage(await renderForAI(page)));
           } catch (e) {
-            addLog(`No se ha podido analizar la página ${page.index + 1} con IA: ${errorMessage(e)}`);
+            addLog(`No se ha podido analizar la página ${pageName(page)} con IA: ${errorMessage(e)}`);
           }
           setProgress(p => ({ ...p, current: i + 1 }));
         }
 
         const analizadas = sueltas.filter(p => aiCache.has(p.index));
         if (analizadas.length > 0) {
-          const byIndex = new Map(sueltas.map(p => [p.index, p]));
-          const grupos = groupByContinuationFlags(
-            analizadas.map(p => ({ index: p.index, isContinuation: aiCache.get(p.index)!.isContinuation }))
-          );
-
-          let unidas = 0;
-          for (const grupo of grupos) {
-            batches.push(grupo.indices.map(idx => byIndex.get(idx)!));
-            grupo.indices.forEach(idx => processedIndices.add(idx));
-            grupo.notes.forEach(n => { addLog(`>>> ${n}`, true); unidas++; });
-          }
+          const { facturas, unidas } = groupEachPdf(analizadas, delPdf => groupByContinuationFlags(
+            delPdf.map(p => ({ index: p.pageIndex, isContinuation: aiCache.get(p.index)!.isContinuation }))
+          ));
 
           addLog(unidas > 0
-            ? `${unidas} página(s) unidas automáticamente a la factura anterior (IA): ${grupos.length} facturas a partir de ${analizadas.length} hojas.`
+            ? `${unidas} página(s) unidas automáticamente a la factura anterior (IA): ${facturas} facturas a partir de ${analizadas.length} hojas.`
             : `Ninguna página parece continuación (IA): ${analizadas.length} facturas de una hoja.`);
         }
       }
@@ -534,7 +613,9 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
         let ambiguousInfo = "";
 
         // Log inicial temporal. Un bloque puede ser ya varias hojas.
-        const hojas = batch.length > 1 ? `Págs: ${batch.map(p => p.index + 1).join('+')}` : `Pág: ${firstPage.index + 1}`;
+        const hojas = `${batch.length > 1 ? 'Págs' : 'Pág'}: ${batch.every(p => p.source === firstPage.source)
+          ? batch.map(p => p.pageIndex + 1).join('+') + (severalPdfs ? ` de ${pdfSources[firstPage.source].name}` : '')
+          : batch.map(pageName).join(' + ')}`;
         addLog(`Analizando Bloque ${i + 1}/${batches.length} (${hojas})... ${matchInfo}`);
 
         try {
@@ -545,17 +626,16 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
             // dedicada en vez de la miniatura, que es pequeña y perdería nitidez.
             let aiData = aiCache.get(firstPage.index);
             if (!aiData) {
-              const aiImage = await pdfPageToImage(pdfDoc, firstPage.index, { scale: AI_SCALE, mimeType: 'image/png' });
-              aiData = await analyzeInvoicePage(aiImage);
+              aiData = await analyzeInvoicePage(await renderForAI(firstPage));
             }
             matchedCompany = companies.find(c => canonicalForm(c.cif) === canonicalForm(aiData.cif)) || null;
             invoiceNumber = aiData.invoiceNumber;
             addLog(`>>> AI Detectó CIF: ${aiData.cif} | Factura: ${aiData.invoiceNumber}`, true);
           } else {
             // Si ya se leyó al detectar continuaciones, no se vuelve a extraer.
-            const text = textCache.get(firstPage.index) ?? await extractTextLocally(pdfDoc, firstPage.index);
+            const text = textCache.get(firstPage.index) ?? await readText(firstPage);
 
-            addLog(`TEXTO EXTRAÍDO PÁG ${firstPage.index + 1}:`, true);
+            addLog(`TEXTO EXTRAÍDO PÁG ${pageName(firstPage)}:`, true);
             addLog(text.substring(0, 500) + "...", true);
 
             const { company, ambiguous, candidates } = findMatchingCompany(text, companies, learning.cifMappings);
@@ -607,7 +687,7 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
           companyName,
           cif: matchedCompany?.cif || "",
           docType,
-          pages: batch.map(p => ({ index: p.index, rotation: p.rotation || 0 }))
+          pages: batch.map(p => ({ source: p.source, index: p.pageIndex, rotation: p.rotation || 0 }))
         });
         setProgress(p => ({ ...p, current: i + 1 }));
       }
@@ -621,18 +701,23 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
 
       const zip = dirHandle ? null : new JSZip();
 
-      // El PDF de origen se parsea UNA sola vez para todas las facturas.
-      const sourcePdf = await loadSourcePdf(pdfBuffer);
+      // Los PDF de origen se abrieron UNA sola vez, al subirlos.
+      const sources = pdfSources.map(p => p.source);
+      const tags = sourceTags(pdfSources.map(p => p.name));
 
       for (const inv of results) {
-        const bytes = await createMergedPdf(sourcePdf, inv.pages);
+        const bytes = await createMergedPdf(sources, inv.pages);
         // Los albaranes van a su propia rama; las facturas (y lo no clasificado)
         // a la suya. Dentro, una carpeta por cliente. Las carpetas se crean a
         // demanda: así no quedan carpetas de cliente vacías.
         const base = baseFolderFor(inv.docType);
         const folderName = sanitizeName(inv.companyName);
         const safeInv = sanitizeName(inv.invoiceNumber);
-        const fileName = `PAG_${String(inv.pages[0].index + 1).padStart(3, '0')}_${typeTagFor(inv.docType)}_${safeInv}.pdf`;
+        // Con varios PDF, el número de hoja se repite de uno a otro: el nombre
+        // lleva también el fichero de origen (mismo criterio que el backend).
+        const [first] = inv.pages;
+        const origin = severalPdfs ? `${tags[first.source]}_` : '';
+        const fileName = `PAG_${String(first.index + 1).padStart(3, '0')}_${origin}${typeTagFor(inv.docType)}_${safeInv}.pdf`;
 
         if (dirHandle) {
           const folder = await getNestedDir(dirHandle, [base, folderName]);
@@ -668,7 +753,7 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
   }, [confirmacion]);
 
   const closeZoom = () => { setZoomPage(null); setZoomLevel(1); };
-  const zoomRotation = zoomPage ? (pages.find(p => p.index === zoomPage.index)?.rotation ?? 0) : 0;
+  const zoomRotation = zoomPage ? (pages.find(p => p.index === zoomPage.page.index)?.rotation ?? 0) : 0;
 
   // El visor cambia de tamaño al abrirlo, al redimensionar la ventana y al
   // girar el móvil; sin medirlo, el "ajustar a la ventana" se quedaría con el
@@ -798,7 +883,7 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
                         height: zoomImageSize.h || undefined,
                         transform: `translate(-50%, -50%) rotate(${zoomRotation}deg)`
                       }}
-                      alt={`Página ${zoomPage.index + 1}`}
+                      alt={`Página ${pageName(zoomPage.page)}`}
                     />
                   </div>
                 </div>
@@ -806,22 +891,25 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
             </div>
             <div className="w-full md:w-[320px] p-6 bg-white border-l flex flex-col gap-6 shrink-0 overflow-y-auto">
               <div className="flex justify-between items-start">
-                <h3 className="text-xl font-semibold tracking-tighter">Página {zoomPage.index + 1}</h3>
+                <div className="min-w-0">
+                  <h3 className="text-xl font-semibold tracking-tighter">Página {zoomPage.page.pageIndex + 1}</h3>
+                  {severalPdfs && <p className="text-[12px] text-slate-500 font-medium break-words">{pdfSources[zoomPage.page.source].name}</p>}
+                </div>
                 <button onClick={closeZoom} className="text-slate-300 hover:text-brand-500"><i className="fas fa-times"></i></button>
               </div>
               <div className="space-y-2">
                 <label className="text-[12px] font-semibold text-slate-500 uppercase tracking-wide px-1">ID Manual</label>
                 <input 
                   type="text" 
-                  value={pages.find(p => p.index === zoomPage.index)?.manualReference || ''} 
-                  onChange={(e) => updateManualReference(zoomPage.index, e.target.value)}
+                  value={pages.find(p => p.index === zoomPage.page.index)?.manualReference || ''} 
+                  onChange={(e) => updateManualReference(zoomPage.page.index, e.target.value)}
                   className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl font-bold focus:border-brand-500 outline-none text-base"
                 />
               </div>
-              <button onClick={() => rotatePage(zoomPage.index)} className="w-full py-4 bg-slate-100 rounded-2xl font-semibold text-[12px] uppercase hover:bg-brand-50 hover:text-brand-600 transition-all flex items-center justify-center gap-3">
+              <button onClick={() => rotatePage(zoomPage.page.index)} className="w-full py-4 bg-slate-100 rounded-2xl font-semibold text-[12px] uppercase hover:bg-brand-50 hover:text-brand-600 transition-all flex items-center justify-center gap-3">
                 <i className="fas fa-redo"></i> Rotar 90°
               </button>
-              <button onClick={() => confirmarEliminarPagina(zoomPage.index, closeZoom)} className="w-full py-4 bg-red-50 border border-red-200 text-red-600 rounded-2xl font-semibold text-[12px] uppercase hover:bg-red-600 hover:text-white transition-all flex items-center justify-center gap-3">
+              <button onClick={() => confirmarEliminarPagina(zoomPage.page, closeZoom)} className="w-full py-4 bg-red-50 border border-red-200 text-red-600 rounded-2xl font-semibold text-[12px] uppercase hover:bg-red-600 hover:text-white transition-all flex items-center justify-center gap-3">
                 <i className="fas fa-trash-can"></i> Eliminar página
               </button>
               <button onClick={closeZoom} className="w-full py-4 bg-slate-900 text-white rounded-2xl font-semibold uppercase text-[12px] mt-auto hover:bg-brand-600 shadow-lg">Guardar</button>
@@ -883,10 +971,10 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
               </div>
               <div className="flex-1 w-full bg-white p-8 rounded-3xl shadow-xl border border-slate-100 text-center transition-all hover:scale-[1.01]">
                 <div className="w-16 h-16 bg-brand-50 text-brand-500 rounded-2xl flex items-center justify-center text-2xl mb-6 mx-auto"><i className="fas fa-file-pdf"></i></div>
-                <h3 className="text-xl font-semibold mb-4 uppercase tracking-tighter">2. Documento</h3>
+                <h3 className="text-xl font-semibold mb-4 uppercase tracking-tighter">2. Documentos</h3>
                 <label className="block w-full py-8 border-2 border-dashed border-slate-100 rounded-3xl cursor-pointer bg-white hover:bg-brand-50 transition-all">
-                  <span className="text-[12px] font-semibold text-slate-500 uppercase">{pdfFile ? pdfFile.name : "Subir PDF"}</span>
-                  <input type="file" accept="application/pdf" onChange={handlePdfUpload} className="hidden" />
+                  <span className="text-[12px] font-semibold text-slate-500 uppercase">Subir uno o varios PDF</span>
+                  <input type="file" multiple accept="application/pdf" onChange={handlePdfUpload} className="hidden" />
                 </label>
               </div>
             </div>
@@ -898,7 +986,7 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
                  <div className="flex items-center gap-3">
                     <div className="w-10 h-10 bg-brand-50 text-brand-600 rounded-xl flex items-center justify-center"><i className="fas fa-boxes"></i></div>
                     <h2 className="text-lg font-semibold uppercase tracking-tighter">Organizador de Hojas</h2>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                      <button onClick={groupSelected} className="px-6 py-3 bg-brand-600 text-white rounded-xl text-[12px] font-semibold uppercase hover:bg-brand-700 shadow-lg">Unir</button>
                      {pages.some(p => p.isSelected) && (
                        <button onClick={confirmarEliminarSeleccionadas} className="px-5 py-3 bg-red-50 text-red-600 border border-red-200 rounded-xl text-[12px] font-semibold uppercase hover:bg-red-600 hover:text-white transition-all shadow-sm flex items-center gap-2">
@@ -906,6 +994,10 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
                        </button>
                      )}
                      <button onClick={ungroupAll} className="px-5 py-3 bg-slate-100 text-slate-500 rounded-xl text-[12px] font-semibold uppercase">Limpiar</button>
+                     <label className={`px-5 py-3 bg-brand-50 text-brand-600 rounded-xl text-[12px] font-semibold uppercase transition-all flex items-center gap-2 ${isGeneratingThumbs ? 'opacity-40 pointer-events-none' : 'cursor-pointer hover:bg-brand-100'}`}>
+                       <i className="fas fa-file-circle-plus"></i> Añadir PDF
+                       <input type="file" multiple accept="application/pdf" disabled={isGeneratingThumbs} onChange={handlePdfUpload} className="hidden" />
+                     </label>
                   </div>
                  </div>
               </div>
@@ -921,43 +1013,54 @@ const LocalWorkspace: React.FC<LocalWorkspaceProps> = ({ modeSwitch }) => {
                 </div>
               )}
 
-              {thumbError && (
+              {pdfErrors.length > 0 && (
                 <div className="bg-red-50 border-2 border-red-100 p-6 rounded-3xl flex items-start gap-4">
                   <i className="fas fa-triangle-exclamation text-red-600 text-lg mt-0.5"></i>
                   <div className="space-y-1">
-                    <p className="text-[12px] font-semibold uppercase tracking-wide text-red-600">No se pudo leer el PDF</p>
-                    <p className="text-[12px] font-bold text-red-700 leading-relaxed">{thumbError}</p>
+                    <p className="text-[12px] font-semibold uppercase tracking-wide text-red-600">{pdfErrors.length === 1 ? 'No se pudo leer un PDF' : `No se pudieron leer ${pdfErrors.length} PDF`}</p>
+                    {pdfErrors.map((msg, i) => (
+                      <p key={i} className="text-[12px] font-bold text-red-700 leading-relaxed">{msg}</p>
+                    ))}
                   </div>
                 </div>
               )}
 
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-8 gap-4 animate-in fade-in duration-500">
-                {pages.map((p) => (
-                  <div key={p.index} className={`relative group bg-white rounded-3xl shadow-sm border-2 transition-all ${p.groupId ? 'border-brand-500 ring-4 ring-brand-50' : p.isSelected ? 'border-brand-600' : 'border-white hover:border-slate-200'}`}>
-                    {/* `?? false` porque el campo es opcional en el tipo: así
-                        la casilla nace controlada venga como venga la página. */}
-                    <input type="checkbox" checked={p.isSelected ?? false} onChange={() => toggleSelect(p.index)} className="absolute top-3 left-3 z-30 w-6 h-6 accent-brand-600 rounded-full cursor-pointer" />
-                    <div className="absolute top-3 right-3 z-30 flex gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
-                       <button onClick={(e) => { e.stopPropagation(); confirmarEliminarPagina(p.index); }} title="Eliminar página" className="w-9 h-9 bg-white text-red-500 hover:bg-red-600 hover:text-white rounded-lg shadow-xl flex items-center justify-center transition-all"><i className="fas fa-trash-can text-xs"></i></button>
-                       <button onClick={() => openZoom(p.index)} disabled={isZoomLoading} title="Ver página a tamaño completo" className="w-9 h-9 bg-white text-brand-600 rounded-lg shadow-xl flex items-center justify-center hover:bg-brand-600 hover:text-white transition-all disabled:opacity-40"><i className={`fas ${isZoomLoading ? 'fa-circle-notch fa-spin' : 'fa-eye'} text-xs`}></i></button>
-                       <button onClick={() => rotatePage(p.index)} title="Rotar 90°" className="w-9 h-9 bg-white text-slate-500 rounded-lg shadow-xl flex items-center justify-center hover:text-brand-600 transition-all"><i className="fas fa-rotate text-xs"></i></button>
-                    </div>
-                    <div className="aspect-[3/4] p-2 bg-slate-50 flex items-center justify-center overflow-hidden rounded-t-3xl cursor-pointer" onClick={() => toggleSelect(p.index)}>
-                      <img src={p.thumb} loading="lazy" alt={`Miniatura de la página ${p.index + 1}`} style={{ transform: `rotate(${p.rotation}deg)` }} className="w-full h-full object-contain" />
-                    </div>
-                    <div className="p-3 border-t border-slate-50 bg-white rounded-b-3xl">
-                      <div className="flex justify-between items-center text-[12px] font-semibold uppercase text-slate-500 mb-1">
-                         <span>#{p.index + 1}</span>
-                         {p.groupId && <span className="text-brand-600">VINC.</span>}
+                {pages.map((p, i) => (
+                  <React.Fragment key={p.index}>
+                    {severalPdfs && pages[i - 1]?.source !== p.source && (
+                      <h3 className="col-span-full flex items-center gap-3 pt-2 text-sm font-semibold text-slate-600 min-w-0">
+                        <i className="fas fa-file-pdf text-brand-500"></i>
+                        <span className="truncate" title={pdfSources[p.source].name}>{pdfSources[p.source].name}</span>
+                        <span className="shrink-0 font-medium text-slate-500">{(n => `${n} ${n === 1 ? 'hoja' : 'hojas'}`)(pages.filter(q => q.source === p.source).length)}</span>
+                      </h3>
+                    )}
+                    <div className={`relative group bg-white rounded-3xl shadow-sm border-2 transition-all ${p.groupId ? 'border-brand-500 ring-4 ring-brand-50' : p.isSelected ? 'border-brand-600' : 'border-white hover:border-slate-200'}`}>
+                      {/* `?? false` porque el campo es opcional en el tipo: así
+                          la casilla nace controlada venga como venga la página. */}
+                      <input type="checkbox" checked={p.isSelected ?? false} onChange={() => toggleSelect(p.index)} className="absolute top-3 left-3 z-30 w-6 h-6 accent-brand-600 rounded-full cursor-pointer" />
+                      <div className="absolute top-3 right-3 z-30 flex gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
+                         <button onClick={(e) => { e.stopPropagation(); confirmarEliminarPagina(p); }} title="Eliminar página" className="w-9 h-9 bg-white text-red-500 hover:bg-red-600 hover:text-white rounded-lg shadow-xl flex items-center justify-center transition-all"><i className="fas fa-trash-can text-xs"></i></button>
+                         <button onClick={() => openZoom(p)} disabled={isZoomLoading} title="Ver página a tamaño completo" className="w-9 h-9 bg-white text-brand-600 rounded-lg shadow-xl flex items-center justify-center hover:bg-brand-600 hover:text-white transition-all disabled:opacity-40"><i className={`fas ${isZoomLoading ? 'fa-circle-notch fa-spin' : 'fa-eye'} text-xs`}></i></button>
+                         <button onClick={() => rotatePage(p.index)} title="Rotar 90°" className="w-9 h-9 bg-white text-slate-500 rounded-lg shadow-xl flex items-center justify-center hover:text-brand-600 transition-all"><i className="fas fa-rotate text-xs"></i></button>
                       </div>
-                      <input 
-                        type="text" placeholder="ID..." 
-                        value={p.manualReference || ''} 
-                        onChange={(e) => updateManualReference(p.index, e.target.value)}
-                        className="w-full text-[12px] font-semibold p-2 bg-slate-50 rounded-xl border border-transparent focus:bg-white focus:border-brand-500 outline-none"
-                      />
+                      <div className="aspect-[3/4] p-2 bg-slate-50 flex items-center justify-center overflow-hidden rounded-t-3xl cursor-pointer" onClick={() => toggleSelect(p.index)}>
+                        <img src={p.thumb} loading="lazy" alt={`Miniatura de la página ${pageName(p)}`} style={{ transform: `rotate(${p.rotation}deg)` }} className="w-full h-full object-contain" />
+                      </div>
+                      <div className="p-3 border-t border-slate-50 bg-white rounded-b-3xl">
+                        <div className="flex justify-between items-center text-[12px] font-semibold uppercase text-slate-500 mb-1">
+                           <span>#{p.pageIndex + 1}</span>
+                           {p.groupId && <span className="text-brand-600">VINC.</span>}
+                        </div>
+                        <input 
+                          type="text" placeholder="ID..." 
+                          value={p.manualReference || ''} 
+                          onChange={(e) => updateManualReference(p.index, e.target.value)}
+                          className="w-full text-[12px] font-semibold p-2 bg-slate-50 rounded-xl border border-transparent focus:bg-white focus:border-brand-500 outline-none"
+                        />
+                      </div>
                     </div>
-                  </div>
+                  </React.Fragment>
                 ))}
               </div>
             </div>
