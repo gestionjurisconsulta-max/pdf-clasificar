@@ -1,4 +1,5 @@
-import { PDFDocument, PDFPage, degrees } from 'pdf-lib';
+import { EncryptedPDFError, PDFDocument, PDFPage, degrees } from 'pdf-lib';
+import type { PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 export interface PageSelection {
   /** Posición en `sources` del PDF del que sale la página. */
@@ -14,6 +15,52 @@ export interface PageSelection {
 // unos cientos de bloques tardaba minutos.
 export const loadSourcePdf = async (originalPdfBuffer: ArrayBuffer): Promise<PDFDocument> => {
   return await PDFDocument.load(originalPdfBuffer);
+};
+
+/**
+ * pdf-lib no sabe leer un PDF cifrado, aunque se abra sin contraseña.
+ *
+ * Se mira también el mensaje porque `instanceof` no basta: pdf-lib está
+ * compilado a ES5, y ahí una subclase de Error devuelve un Error a secas.
+ */
+export const isEncryptedPdfError = (err: unknown): boolean =>
+  err instanceof EncryptedPDFError
+  || (err instanceof Error && /PDFDocument\.load` is encrypted/.test(err.message));
+
+/** El aviso cuando no se ha podido sacar la copia. */
+export const UNLOCK_FAILED = 'está protegido y no se ha podido quitar la protección. Ábrelo, imprímelo como PDF y sube esa copia.';
+
+/**
+ * Copia sin cifrar de un PDF que pdf.js ya tiene abierto.
+ *
+ * Hay proveedores que mandan sus facturas cifradas para que nadie las
+ * modifique, aunque se abren sin contraseña. pdf.js las descifra para
+ * mostrarlas; pdf-lib, que es quien trocea, las rechaza. Así que se le pide a
+ * pdf.js que vuelva a escribir el PDF.
+ *
+ * pdf.js conserva el cifrado cuando todas las hojas salen de un mismo PDF, y lo
+ * quita cuando mezcla varios. Por eso se le añade al final una hoja en blanco
+ * de otro documento, que luego se deja fuera. Si una versión futura de pdf.js lo
+ * hiciera de otra manera, lo avisa el test de mergeService.
+ */
+export const unlockedCopy = async (view: PDFDocumentProxy): Promise<PDFDocument> => {
+  const blank = await PDFDocument.create();
+  blank.addPage();
+  const bytes = await view.extractPages([{ document: null }, { document: await blank.save() }]);
+  // Si no puede, pdf.js devuelve null en vez de lanzar un error.
+  if (!bytes) throw new Error(UNLOCK_FAILED);
+
+  const withBlank = await PDFDocument.load(bytes).catch(err => {
+    throw isEncryptedPdfError(err) ? new Error(UNLOCK_FAILED) : err;
+  });
+  if (withBlank.getPageCount() !== view.numPages + 1) throw new Error(UNLOCK_FAILED);
+
+  // Se copian las hojas a otro documento en vez de borrar la blanca:
+  // `removePage` de pdf-lib no actualiza la lista que devuelve `getPages`.
+  const copy = await PDFDocument.create();
+  const pages = await copy.copyPages(withBlank, Array.from({ length: view.numPages }, (_, i) => i));
+  pages.forEach(page => copy.addPage(page));
+  return copy;
 };
 
 /**

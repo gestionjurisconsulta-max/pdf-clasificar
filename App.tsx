@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { parseExcelDatabase } from './services/excelService';
 import { pdfPageToImage, extractTextLocally, loadPdfDocument } from './services/pdfService';
-import { createMergedPdf, loadSourcePdf } from './services/mergeService';
+import { createMergedPdf, isEncryptedPdfError, loadSourcePdf, unlockedCopy } from './services/mergeService';
 import { analyzeInvoicePage } from './services/geminiService';
 import { canonicalForm } from './services/matchingService';
 import { classifyDocument } from './services/classifyService';
@@ -291,17 +291,25 @@ const App: React.FC = () => {
           // rechaza nunca. Sin este límite la pantalla se quedaría en blanco.
           const view = await withTimeout(loadPdfDocument(file), 60000, PDF_ENGINE_STUCK);
           // Se abre también aquí, y no al dividir, porque pdf-lib rechaza PDF que
-          // pdf.js sí muestra (los protegidos): uno solo echaría a perder al
-          // final el trabajo hecho con todos los demás.
-          const source = await file.arrayBuffer().then(loadSourcePdf).catch(err => {
-            view.loadingTask.destroy().catch(() => {});
-            throw err;
-          });
+          // pdf.js sí muestra (los cifrados): uno solo echaría a perder al final
+          // el trabajo hecho con todos los demás.
+          const source = await file.arrayBuffer().then(loadSourcePdf)
+            // Cifrado, pero se abre sin contraseña: se trabaja con una copia.
+            .catch(err => {
+              if (!isEncryptedPdfError(err)) throw err;
+              return unlockedCopy(view);
+            })
+            .catch(err => {
+              view.loadingTask.destroy().catch(() => {});
+              throw err;
+            });
           opened.push({ file, pdf: { name: file.name, size: file.size, view, source } });
         } catch (err) {
           const msg = errorMessage(err);
-          const isProtected = /encrypted|password/i.test(msg);
-          fail(file, isProtected ? 'está protegido. Quítale la protección y vuelve a subirlo.' : msg);
+          // pdf.js lanza PasswordException cuando hace falta una contraseña
+          // para abrirlo, que la aplicación no pide.
+          const needsPassword = err instanceof Error && err.name === 'PasswordException';
+          fail(file, needsPassword ? 'pide una contraseña para abrirse. Guarda una copia sin contraseña y sube esa.' : msg);
           // El motor es el mismo para todos: si no responde, tampoco lo hará con
           // los siguientes, y cada uno costaría otro minuto de espera.
           if (msg === PDF_ENGINE_STUCK) break;

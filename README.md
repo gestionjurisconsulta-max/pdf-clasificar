@@ -49,7 +49,11 @@ vhost, cortafuegos y qué mirar cuando algo falla— están en
    cabecera reconocible, inspeccionando el contenido de las primeras filas.
 2. **Documentos** — subes uno o varios PDF a la vez. Se genera una miniatura por
    página. Con varios, cada uno conserva su numeración y el nombre de los
-   ficheros de salida dice de qué PDF viene cada documento.
+   ficheros de salida dice de qué PDF viene cada documento. Los PDF cifrados que
+   se abren sin contraseña (hay proveedores que los mandan así para que no se
+   modifiquen) se aceptan: se trabaja con una copia sin la protección, y los
+   documentos que salen ya no la llevan. Los que piden contraseña para abrirse,
+   no.
 3. **Organizador** — puedes rotar, borrar y agrupar páginas. Dos páginas de la
    misma factura se unen seleccionándolas y pulsando *Unir*, o escribiendo el
    mismo ID manual en ambas. *Añadir PDF* suma más ficheros —por ejemplo, de otra

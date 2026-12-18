@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { PDFDocument, degrees } from 'pdf-lib';
-import { createMergedPdf, loadSourcePdf } from './mergeService';
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { UNLOCK_FAILED, createMergedPdf, isEncryptedPdfError, loadSourcePdf, unlockedCopy } from './mergeService';
 
 /** PDF de `count` páginas, cada una con un tamaño distinto para poder
  *  identificarlas después por su anchura: la primera mide `baseWidth`. */
@@ -93,5 +95,64 @@ describe('createMergedPdf', () => {
     expect(await widthsOf(first)).toEqual([100]);
     expect(await widthsOf(second)).toEqual([102]);
     expect(await widthsOf(third)).toEqual([101, 103]);
+  });
+});
+
+/**
+ * Tres hojas de 300, 301 y 302 puntos de ancho, la segunda con /Rotate 90, y en
+ * cada una «Hoja N CIF B12345674». Cifradas con pypdf:
+ *   PdfWriter(clone_from=base).encrypt(user_password, owner_password='propietario', algorithm)
+ * con algorithm RC4-40 (como los de Euronet), AES-256, y AES-128 con la
+ * contraseña de apertura «abc».
+ */
+const fixture = (name: string): Uint8Array =>
+  new Uint8Array(readFileSync(new URL(`./fixtures/${name}.pdf`, import.meta.url)));
+
+const openView = (bytes: Uint8Array) => pdfjs.getDocument({ data: bytes, verbosity: 0 }).promise;
+
+const textOf = async (bytes: Uint8Array): Promise<string[]> => {
+  const doc = await openView(bytes);
+  const pages: string[] = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const content = await (await doc.getPage(i)).getTextContent();
+    pages.push(content.items.map(item => ('str' in item ? item.str : '')).join(''));
+  }
+  return pages;
+};
+
+describe('PDF cifrados que se abren sin contraseña', () => {
+  it.each(['cifrado-rc4', 'cifrado-aes256'])('%s: pdf-lib no los lee', async name => {
+    const bytes = fixture(name);
+    const error = await loadSourcePdf(bytes.slice().buffer).catch(err => err);
+    expect(isEncryptedPdfError(error)).toBe(true);
+  });
+
+  it.each(['cifrado-rc4', 'cifrado-aes256'])('%s: se trocean a partir de una copia sin cifrar', async name => {
+    const copy = await unlockedCopy(await openView(fixture(name)));
+    // Sin la hoja en blanco que se añade para quitar el cifrado.
+    expect(copy.getPages().map(p => Math.round(p.getWidth()))).toEqual([300, 301, 302]);
+
+    const merged = await createMergedPdf([copy], [
+      { source: 0, index: 2, rotation: 0 },
+      { source: 0, index: 1, rotation: 90 }
+    ]);
+    expect(await widthsOf(merged)).toEqual([302, 301]);
+    // La segunda ya traía /Rotate 90: se suma el giro del usuario.
+    expect(await rotationsOf(merged)).toEqual([0, 180]);
+    expect(await textOf(merged)).toEqual(['Hoja 3 CIF B12345674', 'Hoja 2 CIF B12345674']);
+  });
+});
+
+describe('PDF que piden contraseña para abrirse', () => {
+  it('pdf.js lo dice con PasswordException, sin abrirlo', async () => {
+    const error = await openView(fixture('con-contrasena')).catch(err => err);
+    expect(error.name).toBe('PasswordException');
+  });
+
+  it('una copia que no se puede escribir da el aviso, no un error técnico', async () => {
+    const view = await openView(fixture('cifrado-rc4'));
+    // Su tipo no lo dice, pero pdf.js devuelve null cuando no puede escribirlo.
+    view.extractPages = async () => null as unknown as Uint8Array;
+    await expect(unlockedCopy(view)).rejects.toThrow(UNLOCK_FAILED);
   });
 });
