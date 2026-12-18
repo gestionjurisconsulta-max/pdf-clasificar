@@ -1,6 +1,5 @@
 /**
- * Distinguir una factura de un albarán. Port de
- * `backend/app/services/document_type.py`.
+ * Distinguir una factura de un albarán.
  *
  * El criterio principal es la CABECERA, porque es donde va el título del
  * documento. Una factura menciona muy a menudo el albarán que la origina
@@ -11,8 +10,8 @@
 import type { DocumentType } from '../types';
 
 /** Cuánto texto se considera «cabecera»: membrete, título y número, sin las
- * líneas de detalle. Mismo valor que `document_type.py`. */
-const HEADER_CHARS = 400;
+ * líneas de detalle. */
+export const HEADER_CHARS = 400;
 
 const ALBARAN_TITLE = /\balbaran(?:es)?\b|\bnota de entrega\b|\bdelivery note\b|\bremito\b/;
 const FACTURA_TITLE = /\bfactura(?:s)?\b|\bfactura simplificada\b|\binvoice\b/;
@@ -44,7 +43,7 @@ const DELIVERY_SIGNALS = [
  * una referencia dentro del cuerpo («según nuestro albarán A-3312») ni con el
  * encabezado de la columna del cliente («SOLICITANTE FACTURA A»).
  */
-const SELF_TITLE =
+export const SELF_TITLE =
   /^[^\S\n]*(factura|albaran)(?:es)?[^\S\n]*(?:n[.ºo°]*[^\S\n]*)?(?::|(?=[a-z0-9][a-z0-9\-/.]*\d))/m;
 
 /**

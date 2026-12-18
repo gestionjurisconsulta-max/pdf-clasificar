@@ -14,6 +14,11 @@ describe('detectColumns', () => {
     expect(detectColumns(rows)).toEqual({ cifKey: 'N.I.F.', nameKey: 'Razón Social' });
   });
 
+  it('recognises a header written with accents', () => {
+    const rows = [{ 'Código': '001', 'Denominación': 'Empresa Uno', Cif: 'B12345678' }];
+    expect(detectColumns(rows)).toEqual({ cifKey: 'Cif', nameKey: 'Denominación' });
+  });
+
   it('falls back to inspecting the content when no header looks like a CIF', () => {
     const rows = [
       { Col1: 'Empresa Uno', Col2: 'Madrid', Col3: 'B12345678' },

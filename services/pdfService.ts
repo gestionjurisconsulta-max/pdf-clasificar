@@ -1,6 +1,7 @@
 
 
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { layoutText, type TextPiece } from './textLayoutService';
 
 // Servidos por el plugin `pdfjs-assets` de vite.config.ts. Sin `wasmUrl` pdf.js
 // no puede decodificar imágenes CCITT/JBIG2 y los PDF de escáner se renderizan
@@ -107,12 +108,13 @@ export const extractTextLocally = async (fileOrDoc: File | pdfjs.PDFDocumentProx
   const pdf = fileOrDoc instanceof File ? await loadPdfDocument(fileOrDoc) : fileOrDoc;
   const page = await pdf.getPage(pageIndex + 1);
   const textContent = await page.getTextContent();
-  let text = textContent.items.map((item: any) => item.str).join(' ');
+  // Sin `includeMarkedContent`, todos los elementos son trozos de texto.
+  let text = layoutText(textContent.items as TextPiece[], page.getViewport({ scale: 1 }).transform);
 
   // Si no hay texto (es una imagen/escáner), aplicamos OCR real.
   // Tesseract se importa aquí y no arriba: son ~900 KB que sólo hacen falta
   // con PDF escaneados, y así no lastran la carga inicial de la app.
-  if (!text.trim() || text.length < 10) {
+  if (text.length < 10) {
     const { default: Tesseract } = await import('tesseract.js');
     const imageUri = await pdfPageToImage(pdf, pageIndex, { scale: OCR_SCALE });
     const { data: { text: ocrText } } = await Tesseract.recognize(

@@ -1,5 +1,4 @@
-# Frontend: compila la SPA de Vite y la sirve con nginx, que además hace de
-# puerta de entrada y redirige /api al backend.
+# Compila la SPA de Vite y la sirve con nginx.
 
 FROM node:22-alpine AS build
 WORKDIR /app

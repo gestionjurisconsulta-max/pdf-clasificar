@@ -3,44 +3,19 @@
 Trocea PDF con muchas facturas y albaranes y reparte cada documento en la
 carpeta de su cliente.
 
-La aplicación tiene **dos modos**, y se cambia entre ellos con el selector de la
-cabecera. La elección se recuerda; si no hay ninguna guardada, arranca en
-Servidor cuando la API responde y en Local cuando no.
-
-| | Servidor | Local |
-|---|---|---|
-| Dónde se procesa | En el backend (Python) | En tu navegador |
-| Cuántos ficheros | Varios Excel y varios PDF a la vez | Un Excel y uno o varios PDF a la vez |
-| Separa albaranes | Sí | No |
-| Revisión visual | No | Sí: miniaturas, rotar, borrar, agrupar |
-| Histórico | No: se borra al descargar el ZIP | No, se pierde al recargar |
-| Necesita servidor | Sí | No |
-
-**Servidor** es el modo para el día a día en el VPS: subes los Excel de clientes
-y los PDF del mes, y el backend los trocea, separa facturas de albaranes y los
-reparte por cliente. Puedes revisar el resultado y corregir el cliente, el tipo
-o el troceado antes de descargar.
-
-**No guarda nada.** Al descargar el ZIP, el servidor borra los PDF, los
-documentos generados y la lista de clientes. No hay inicio de sesión, pero cada
-navegador trabaja aislado de los demás mediante un identificador anónimo: dos
-personas pueden usarlo a la vez sin verse. Ver
-[docs/arquitectura.md](docs/arquitectura.md).
-
-**Local** es el modo para cuando hace falta ojo humano sobre un documento
-concreto: enseña una miniatura por página y deja rotar, borrar y agrupar a mano
-antes de trocear. El fichero no sale del equipo, salvo que se active
-expresamente el motor de IA (la app pide confirmación antes).
+Todo se procesa en el navegador: los PDF y la lista de clientes **no salen del
+equipo**, salvo que se active expresamente el motor de IA (la app pide
+confirmación antes). No guarda nada, así que al recargar la página se empieza de
+cero. Cómo está montado, en [docs/arquitectura.md](docs/arquitectura.md).
 
 ## Arrancar con Docker
 
 ```bash
-cp .env.example .env    # y rellena POSTGRES_PASSWORD
+cp .env.example .env
 docker compose up -d --build
 ```
 
-La aplicación queda en http://localhost:8080 y la API en
-http://localhost:8080/api (documentación interactiva en `/api/docs`).
+La aplicación queda en http://localhost:8080.
 
 El puerto sólo escucha en la interfaz local. Para abrirlo a tu red, pon
 `HTTP_BIND=0.0.0.0` en `.env`; para cambiarlo, `HTTP_PORT`. El 8080 es sólo el
@@ -51,9 +26,8 @@ despacho sirve en el **8083** (ver [docs/despliegue.md](docs/despliegue.md)).
 
 El proyecto vive en `/opt/pdf-clasificar` y se publica en
 **https://gestion.pdf.iages.es** a través del nginx del host. Está pensado para
-convivir con otros proyectos en la misma máquina: no expone ningún puerto al
-exterior, los volúmenes y contenedores van prefijados con el nombre del
-proyecto, y hay techo de CPU, memoria y logs.
+convivir con otros proyectos en la misma máquina: es un solo contenedor, no
+expone ningún puerto al exterior y tiene techo de memoria y de logs.
 
 ```bash
 sudo git clone https://github.com/gestionjurisconsulta-max/pdf-clasificar.git /opt/pdf-clasificar
@@ -81,9 +55,10 @@ vhost, cortafuegos y qué mirar cuando algo falla— están en
    mismo ID manual en ambas. *Añadir PDF* suma más ficheros —por ejemplo, de otra
    carpeta— sin perder lo ya organizado.
 4. **División** — con el motor local, primero se detectan las facturas de varias
-   hojas (ver abajo). Después cada bloque se analiza para averiguar a qué
-   cliente pertenece y se exporta como PDF independiente, en una carpeta por
-   cliente. Lo que no se ha podido identificar va a *Pendiente de asignar*.
+   hojas (ver abajo). Después cada documento se analiza para averiguar a qué
+   cliente pertenece y si es factura o albarán, y se exporta como PDF
+   independiente en `Facturas/<cliente>/` o `Albaranes/<cliente>/`. Lo que no se
+   ha podido identificar va a *Pendiente de asignar*.
 
 El resultado se descarga como ZIP o, en navegadores con File System Access API
 (Chrome y Edge), se escribe directamente en una carpeta local que elijas.
@@ -93,14 +68,14 @@ El resultado se descarga como ZIP o, en navegadores con File System Access API
 | | OCR LOCAL (por defecto) | AI GEMINI |
 |---|---|---|
 | Dónde se procesa | En tu navegador | Se envía la imagen a Google |
-| Qué busca | Cualquier CIF de tu lista en el texto de la página | El CIF del cliente/destinatario de la factura |
+| Qué busca | Cualquier CIF de tu lista en el texto del documento, en todas sus hojas | El CIF del cliente/destinatario de la factura |
 | Requiere red | Sólo para descargar el motor de OCR de páginas escaneadas | Sí |
 | Requiere API key | No | Sí |
 
 El motor local extrae el texto embebido del PDF y, si la página es una imagen
-escaneada, le pasa OCR con Tesseract. Cuando un CIF encaja con más de un cliente
-la página se marca como ambigua y va a *Pendiente de asignar*, en vez de
-asignarla al primero que coincida.
+escaneada, le pasa OCR con Tesseract. Cuando el documento encaja con más de un
+cliente se marca como ambiguo y va a *Pendiente de asignar*, en vez de asignarlo
+al primero que coincida.
 
 ## Facturas de varias hojas
 
@@ -117,7 +92,8 @@ automáticamente a la anterior. Una hoja se considera continuación si:
 
 Y nunca se une si dice ser la página 1, si trae otro número de factura, si su
 cabecera trae otro número de documento, si se titula a sí misma (*"ALBARÁN:
-A6-004757"*), si aparece un CIF nuevo, o si no va **físicamente pegada** a la
+A6-004757"*), si pasa de factura a albarán o al revés, si aparece un CIF nuevo, o
+si no va **físicamente pegada** a la
 hoja anterior (borrar una página rompe la cadena a propósito).
 
 ### El número de la cabecera
@@ -155,9 +131,8 @@ tú agrupes no pasa por la detección automática.
   vive dentro del servidor de Vite (ver `geminiProxyPlugin` en
   [vite.config.ts](vite.config.ts)), así que `npm run build` genera un sitio
   estático sin ese endpoint. Para desplegarlo hace falta una función serverless.
-- **En modo IA no hay detección de continuaciones**, porque se apoya en el texto
-  que extrae el motor local. Con IA, cada página es una factura salvo que la
-  agrupes a mano. El campo `isContinuation` que devuelve Gemini no se usa.
+- **En modo IA las continuaciones las decide Gemini** (`isContinuation`), no las
+  reglas de arriba, y no se distinguen los albaranes: todo va a *Facturas*.
 - **Dos facturas seguidas del mismo cliente se separan por su número**, y se
   busca por tres caminos: la palabra clave, la línea de cabecera y el título
   propio de la página. Si ninguno de los tres deja nada legible, podrían unirse
@@ -186,32 +161,6 @@ La app queda en http://localhost:3010.
 | `npm run lint` | ESLint |
 | `npm run typecheck` | TypeScript en modo estricto |
 | `npm run check` | Los tres anteriores |
-
-### El backend
-
-Requiere Python 3.11. Lo normal es trabajar con los contenedores, pero para
-iterar rápido sobre la lógica:
-
-```bash
-cd backend
-pip install -e ".[dev]"
-python -m pytest tests -q
-```
-
-Los tests de `backend/tests/` son los mismos casos que `services/*.test.ts`:
-si tocas la lógica en un lado, el otro tiene que seguir dando lo mismo.
-
-Para levantar sólo la base de datos y correr la API en local:
-
-```bash
-docker compose up -d db
-cd backend
-DATABASE_URL=postgresql+psycopg://pdfclasificar:TU_PASSWORD@localhost:5432/pdfclasificar   STORAGE_DIR=./.data alembic upgrade head
-uvicorn app.main:app --reload
-```
-
-(Para esto hace falta publicar el puerto de `db` en `docker-compose.yml`, que
-por seguridad viene sin publicar.)
 
 ### La API key
 

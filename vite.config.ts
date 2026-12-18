@@ -179,32 +179,10 @@ export default defineConfig(({ mode }) => {
     // hay que pedirlo explícitamente con DEV_HOST=0.0.0.0 en .env.local.
     const host = env.DEV_HOST || 'localhost';
 
-    // En producción nginx sirve la SPA y hace de proxy de /api. En desarrollo
-    // lo hace Vite, así que el código del navegador usa rutas relativas en los
-    // dos casos y no hay ninguna URL de servidor en el build.
-    //
-    // Se proxea TODO `/api` con una excepción, en vez de enrutar las rutas una
-    // a una: con una lista explícita, cada endpoint nuevo del backend devuelve
-    // 404 en desarrollo hasta que alguien se acuerda de añadirlo aquí.
-    //
-    // La excepción es /api/analyze-invoice, que lo atiende el plugin
-    // gemini-proxy dentro de este mismo servidor. `bypass` devolviendo la url
-    // salta el proxy y deja que siga la cadena de middlewares hasta él.
-    const apiTarget = env.API_PROXY_TARGET || 'http://localhost:8080';
-    const proxy = {
-      '/api': {
-        target: apiTarget,
-        changeOrigin: true,
-        bypass: (req: { url?: string }) =>
-          req.url?.startsWith('/api/analyze-invoice') ? req.url : undefined
-      }
-    };
-
     return {
       server: {
         port: 3010,
         host,
-        proxy,
       },
       plugins: [react(), tailwindcss(), pdfjsAssetsPlugin(), geminiProxyPlugin(env.GEMINI_API_KEY)],
       resolve: {

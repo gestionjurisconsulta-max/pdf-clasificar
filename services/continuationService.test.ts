@@ -145,6 +145,14 @@ describe('groupByContinuation', () => {
     expect(grupos.map(g => g.indices)).toEqual([[0], [1]]);
   });
 
+  it('un albarán detrás de una factura abre documento nuevo, aunque no traiga número', () => {
+    const grupos = groupByContinuation([
+      { index: 0, text: 'Factura: F-700\nCIF B12345674\nBase imponible 100,00\nIVA 21,00' },
+      { index: 1, text: 'Nota de entrega\nCIF B12345674\nBultos 3' }
+    ]);
+    expect(grupos.map(g => g.indices)).toEqual([[0], [1]]);
+  });
+
   it('devuelve una lista vacía si no hay páginas', () => {
     expect(groupByContinuation([])).toEqual([]);
   });
@@ -204,8 +212,6 @@ describe('documentos que se declaran completos', () => {
  * no escriben "Factura Nº" en ninguna parte: el número va solo, en su columna
  * de la cabecera. Sin leer esa línea, la segunda factura no aportaba ninguna
  * identidad propia y se unía a la primera.
- *
- * Mismos casos que `TestFacturasSinPalabraClave` en backend/tests/test_domain.py.
  */
 describe('facturas que no escriben la palabra "factura"', () => {
   const tabular = (numero: string, fecha = '04/09/2026', pag = '1/1') =>

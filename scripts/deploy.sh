@@ -30,7 +30,7 @@ done
 
 # --- Comprobaciones previas -------------------------------------------------
 # Todas antes de tocar nada: es preferible parar aquí que a medio despliegue,
-# con la pila caída y la causa enterrada en el log de compose.
+# con la web caída y la causa enterrada en el log de compose.
 
 command -v docker >/dev/null 2>&1 || { rojo "Falta docker."; exit 1; }
 docker compose version >/dev/null 2>&1 || {
@@ -39,26 +39,19 @@ docker compose version >/dev/null 2>&1 || {
 }
 
 if [ ! -f .env ]; then
-    rojo "No hay .env. Cópialo de la plantilla y rellena POSTGRES_PASSWORD:"
+    rojo "No hay .env. Cópialo de la plantilla y revisa HTTP_PORT:"
     rojo "    cp .env.example .env && \${EDITOR:-nano} .env"
-    exit 1
-fi
-
-# Sin contraseña, compose aborta con el mensaje de la variable ':?', que es
-# correcto pero llega después de haber reconstruido las imágenes.
-if ! grep -qE '^POSTGRES_PASSWORD=.+' .env; then
-    rojo "POSTGRES_PASSWORD está vacía en .env. Genera una con: openssl rand -base64 32"
     exit 1
 fi
 
 # tail -1 porque gana la última si está repetida, igual que hace compose, y el
 # sed quita un posible comentario al final de la línea.
-PUERTO="$(grep -E '^HTTP_PORT=' .env | tail -1 | cut -d= -f2 | sed -E 's/#.*//' | tr -d '[:space:]')"
+PUERTO="$( (grep -E '^HTTP_PORT=' .env || true) | tail -1 | cut -d= -f2 | sed -E 's/#.*//' | tr -d '[:space:]')"
 PUERTO="${PUERTO:-8080}"
 
 # En un VPS compartido el choque de puertos es el fallo más probable, y Docker
-# sólo lo descubre al final: después de reconstruir las imágenes y con la mitad
-# de la pila ya levantada. Comprobarlo aquí cuesta nada y falla en el acto.
+# sólo lo descubre al final, después de reconstruir la imagen. Comprobarlo aquí
+# no cuesta nada y falla en el acto.
 if command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | grep -q ":$PUERTO "; then
     # Que el puerto esté ocupado por NUESTRO frontend de un despliegue anterior
     # es normal: compose lo va a reemplazar.
@@ -89,20 +82,22 @@ if [ "$PULL" -eq 1 ] && [ -d .git ]; then
     git pull --ff-only
 fi
 
-# --- Levantar la pila -------------------------------------------------------
+# --- Levantar la aplicación ------------------------------------------------
 
-info "Construyendo y arrancando los contenedores"
-# --wait no devuelve el control hasta que los healthchecks pasan, así que si
-# este comando termina bien, la aplicación responde de verdad.
-docker compose up -d --build --wait --wait-timeout 300
+info "Construyendo y arrancando el contenedor"
+# --wait no devuelve el control hasta que el healthcheck pasa, así que si este
+# comando termina bien, la aplicación responde de verdad.
+# --remove-orphans retira los contenedores de este proyecto que ya no están en
+# docker-compose.yml (hasta la versión 14 había un backend y una base de datos).
+docker compose up -d --build --wait --wait-timeout 300 --remove-orphans
 
 # --- Comprobación real ------------------------------------------------------
 
-info "Comprobando la API en 127.0.0.1:$PUERTO"
-if curl --fail --silent --show-error --max-time 15 "http://127.0.0.1:$PUERTO/api/health" >/dev/null; then
+info "Comprobando la web en 127.0.0.1:$PUERTO"
+if curl --fail --silent --show-error --max-time 15 "http://127.0.0.1:$PUERTO/" >/dev/null; then
     info "Listo. La aplicación responde en 127.0.0.1:$PUERTO"
 else
-    rojo "La pila arrancó pero /api/health no responde. Revisa:"
+    rojo "El contenedor arrancó pero la web no responde. Revisa:"
     rojo "    docker compose logs --tail 50"
     exit 1
 fi

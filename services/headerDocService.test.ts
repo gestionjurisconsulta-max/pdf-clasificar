@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { declaresOwnTitle, readHeaderDoc } from './headerDocService';
 
-/**
- * Los mismos casos que `backend/tests/test_header_doc.py`: si cambia el
- * criterio en un lado, el otro tiene que seguir dando lo mismo.
- */
-
 describe('readHeaderDoc: la línea de cabecera', () => {
   it('lee el número y la paginación de la línea', () => {
     const header = readHeaderDoc(

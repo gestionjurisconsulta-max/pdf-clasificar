@@ -1,3 +1,5 @@
+import type { DocumentType } from '../types';
+import { detectDocumentType } from './documentTypeService';
 import { canonicalForm } from './matchingService';
 import { declaresOwnTitle, readHeaderDoc } from './headerDocService';
 import { DEFAULT_CIF_REGEX, DEFAULT_INVOICE_REGEX, extractInvoiceNumber } from './invoiceNumberService';
@@ -39,6 +41,7 @@ export interface PageIdentity {
   pageTotal: number | null;
   saysContinuation: boolean;
   isBlank: boolean;
+  docType: DocumentType;
 }
 
 const readCifs = (text: string, cifPattern: string): string[] => {
@@ -73,7 +76,8 @@ export const readPageIdentity = (
     pageMarker: marker ? Number(marker[1]) : header.page,
     pageTotal: marker ? Number(marker[2]) : header.total,
     saysContinuation: CONTINUATION_WORDS.test(text),
-    isBlank: text.trim().length < BLANK_THRESHOLD
+    isBlank: text.trim().length < BLANK_THRESHOLD,
+    docType: detectDocumentType(text).docType
   };
 };
 
@@ -98,6 +102,16 @@ const strongId = (value: string): boolean =>
 export const isContinuation = (page: PageIdentity, current: PageIdentity | null): ContinuationVerdict => {
   if (!current) {
     return { continuation: false, reason: 'es la primera página del lote' };
+  }
+
+  // Un albarán detrás de una factura abre documento nuevo aunque la hoja no
+  // aporte número: son documentos de naturaleza distinta.
+  if (
+    page.docType !== 'desconocido' &&
+    current.docType !== 'desconocido' &&
+    page.docType !== current.docType
+  ) {
+    return { continuation: false, reason: `cambia el tipo de documento a ${page.docType}` };
   }
 
   // La identidad por número o cabecera va ANTES que cualquier corte por marcador
@@ -248,7 +262,8 @@ export const groupByContinuation = (
         pageMarker: identity.pageMarker,
         pageTotal: identity.pageTotal,
         saysContinuation: identity.saysContinuation,
-        isBlank: false
+        isBlank: false,
+        docType: open.identity.docType !== 'desconocido' ? open.identity.docType : identity.docType
       };
     } else {
       building.push({ indices: [page.index], notes: [], identity });

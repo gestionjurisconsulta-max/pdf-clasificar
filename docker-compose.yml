@@ -1,89 +1,34 @@
 name: pdf-clasificar
 
-# Rotación de logs, compartida por los tres servicios. Sin un tope, los ficheros
-# de log de Docker crecen sin límite y en un VPS con varios proyectos acaban
-# llenando el disco de todos, no sólo el de éste.
-x-logging: &logging
-  driver: json-file
-  options:
-    max-size: "10m"
-    max-file: "3"
-
+# La aplicación es una web estática: los PDF se procesan en el navegador de cada
+# persona y no llegan nunca a este servidor. Por eso basta con un nginx, sin
+# base de datos ni volúmenes.
 services:
-  db:
-    image: postgres:15-alpine
-    restart: unless-stopped
-    logging: *logging
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-pdfclasificar}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?define POSTGRES_PASSWORD en .env}
-      POSTGRES_DB: ${POSTGRES_DB:-pdfclasificar}
-    volumes:
-      - db-data:/var/lib/postgresql/data
-    healthcheck:
-      # El backend espera a que esto pase: sin ello, la migración del arranque
-      # falla porque Postgres todavía no acepta conexiones.
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pdfclasificar} -d ${POSTGRES_DB:-pdfclasificar}"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-      start_period: 10s
-    # Sin puertos publicados: sólo se llega a la base de datos desde la red
-    # interna de compose. Para depurar desde fuera, usa un túnel SSH al VPS.
-    deploy:
-      resources:
-        limits:
-          memory: ${DB_MEMORY:-512m}
-
-  backend:
-    build:
-      context: ./backend
-    restart: unless-stopped
-    logging: *logging
-    depends_on:
-      db:
-        condition: service_healthy
-    environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-pdfclasificar}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-pdfclasificar}
-      STORAGE_DIR: /data
-      OCR_LANGUAGE: ${OCR_LANGUAGE:-spa}
-      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-209715200}
-      PURGE_AFTER_HOURS: ${PURGE_AFTER_HOURS:-24}
-    volumes:
-      - storage:/data
-    healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/health', timeout=5).status==200 else 1)\""]
-      interval: 15s
-      timeout: 10s
-      retries: 5
-      start_period: 40s
-    # El OCR es lo único de esta pila que puede comerse la máquina entera. El
-    # tope evita que un lote grande deje sin CPU ni memoria a los demás
-    # proyectos del VPS. Rasteriza página a página a 200 dpi, así que con 2 GB
-    # va sobrado; súbelo en .env si ves al contenedor morir por OOM.
-    deploy:
-      resources:
-        limits:
-          cpus: "${BACKEND_CPUS:-2}"
-          memory: ${BACKEND_MEMORY:-2g}
-
   frontend:
     build:
       context: .
     restart: unless-stopped
-    logging: *logging
-    depends_on:
-      - backend
+    # Sin un tope, los ficheros de log de Docker crecen sin límite y en un VPS
+    # con varios proyectos acaban llenando el disco de todos, no sólo el de éste.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       # Por defecto sólo escucha en la interfaz local: en el VPS quien publica
       # la aplicación es el nginx del host, que hace de proxy con TLS hacia
       # este puerto. Para abrirlo a la red, pon HTTP_BIND=0.0.0.0 en .env.
       - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-8080}:80"
+    healthcheck:
+      # 127.0.0.1 y no localhost: nginx sólo escucha en IPv4 y localhost puede
+      # resolverse a ::1.
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
     deploy:
       resources:
         limits:
           memory: ${FRONTEND_MEMORY:-256m}
-
-volumes:
-  db-data:
-  storage:

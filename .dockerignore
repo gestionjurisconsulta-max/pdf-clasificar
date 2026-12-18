@@ -4,7 +4,6 @@ node_modules
 dist
 dist-ssr
 dummy-non-existing-folder
-backend
 docs
 deploy
 scripts

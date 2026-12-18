@@ -22,7 +22,7 @@ export interface LearningData {
   };
 }
 
-/** Mismos valores que el enum `DocumentType` del backend. */
+/** «desconocido» se guarda con las facturas. */
 export type DocumentType = 'factura' | 'albaran' | 'desconocido';
 
 export interface ProcessedInvoice {

@@ -5,8 +5,8 @@ nginx del host publicando en **https://gestion.pdf.iages.es**.
 
 La premisa de todo lo que sigue es no molestar a los vecinos: el proyecto vive
 en su propia carpeta bajo `/opt`, no publica ningún puerto al exterior, tiene
-techo de CPU, memoria y logs, y nada de lo que se ejecuta aquí toca imágenes,
-volúmenes o redes que no sean suyos.
+techo de memoria y de logs, y nada de lo que se ejecuta aquí toca imágenes o
+redes que no sean suyas.
 
 ## Qué hace falta en el VPS
 
@@ -16,11 +16,11 @@ volúmenes o redes que no sean suyos.
 | nginx en el host, 1.25 o superior | `nginx -v` |
 | certbot | `dnf install epel-release certbot` / `apt install certbot` |
 | git | `git --version` |
-| Disco | ~3 GB para las imágenes, más lo que ocupen los lotes en curso |
-| RAM | ~1 GB en reposo; el pico de OCR está limitado a 2 GB |
+| Disco | ~1 GB mientras se construye la imagen; la final ocupa mucho menos |
+| RAM | Muy poca: es un nginx sirviendo ficheros, con techo de 256 MB |
 
 El `docker-compose` antiguo (el binario con guion, v1) no vale: el fichero usa
-`name:` y anclas YAML.
+`name:`.
 
 ## Dónde vive
 
@@ -32,17 +32,9 @@ El `docker-compose` antiguo (el binario con guion, v1) no vale: el fichero usa
 └── deploy/nginx/pdf-clasificar.conf
 ```
 
-Los datos **no** viven en `/opt`, sino en volúmenes de Docker, que compose
-prefija con el nombre del proyecto y por tanto no chocan con nada:
-
-| Volumen | Qué guarda |
-|---|---|
-| `pdf-clasificar_db-data` | La base de datos |
-| `pdf-clasificar_storage` | PDF subidos, documentos generados, miniaturas |
-
-Por el mismo motivo los contenedores se llaman `pdf-clasificar-backend-1`,
-`pdf-clasificar-db-1` y `pdf-clasificar-frontend-1`, y la red interna es
-`pdf-clasificar_default`. Nada se llama `db` ni `backend` a secas.
+El contenedor se llama `pdf-clasificar-frontend-1` y la red interna
+`pdf-clasificar_default`. No hay volúmenes: la aplicación no guarda nada en el
+VPS.
 
 ## Primera instalación
 
@@ -66,15 +58,7 @@ sudo usermod -aG docker "$USER"
 
 ```bash
 cp .env.example .env
-openssl rand -base64 32
-```
-
-Pega el resultado en `POSTGRES_PASSWORD`, revisa el resto y protege el fichero,
-que contiene la contraseña de la base de datos:
-
-```bash
 nano .env
-chmod 600 .env
 ```
 
 Comprueba que el puerto de `HTTP_PORT` está libre. En un VPS con varios
@@ -100,9 +84,9 @@ del `.env` en el paso 7.
 ./scripts/deploy.sh
 ```
 
-El script comprueba los requisitos, construye las imágenes, espera a que los
-healthchecks pasen y llama a `/api/health`. Si termina sin error, la aplicación
-ya responde en el puerto que pusiste — todavía sólo desde dentro del VPS. El
+El script comprueba los requisitos, construye la imagen, espera a que el
+healthcheck pase y pide la página. Si termina sin error, la aplicación ya
+responde en el puerto que pusiste — todavía sólo desde dentro del VPS. El
 propio script lo dice en su última línea.
 
 ### 4. El DNS
@@ -287,10 +271,9 @@ Listo: **https://gestion.pdf.iages.es**
 ## Quién puede entrar
 
 Conviene tenerlo claro antes de dar la dirección a nadie: **la aplicación no
-tiene inicio de sesión**. Cada navegador trabaja aislado de los demás con un
-identificador anónimo, así que nadie ve los ficheros de otro ni puede
-descargarse su ZIP —eso está resuelto—, pero cualquiera que conozca la URL puede
-usar el servicio: subir PDF, gastar CPU de OCR y llenar el disco del VPS.
+tiene inicio de sesión**. Los documentos no pasan por el VPS, así que nadie puede
+ver los de otro ni gastar sus recursos, pero cualquiera que conozca la URL puede
+abrirla y usarla.
 
 Si el subdominio no debe quedar abierto, la forma más sencilla es una
 contraseña en el propio nginx. Instala `apache2-utils` y crea el fichero:
@@ -306,10 +289,9 @@ Y descomenta las dos líneas `auth_basic` del bloque `location /` del vhost
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-Protege la aplicación entera, `/api` incluida, y el navegador reenvía las
-credenciales en las llamadas de la SPA sin que haya que tocar nada del código.
-No sustituye a un inicio de sesión de verdad —la contraseña es una sola para
-todos—, pero deja el servicio fuera del alcance de quien pase por ahí.
+Protege la aplicación entera sin tocar nada del código. No sustituye a un
+inicio de sesión de verdad —la contraseña es una sola para todos—, pero deja el
+servicio fuera del alcance de quien pase por ahí.
 
 ## Si usas Nginx Proxy Manager
 
@@ -325,19 +307,6 @@ los pasos 5 a 9 y crea un *Proxy Host*:
 | Websockets Support | no hace falta |
 | SSL | *Request a new certificate* + *Force SSL* + *HTTP/2* |
 
-Dos cosas que NPM no trae bien por defecto para esta aplicación, y que van en
-*Advanced → Custom Nginx Configuration*:
-
-```nginx
-client_max_body_size 200M;
-proxy_read_timeout 600s;
-proxy_send_timeout 600s;
-proxy_request_buffering off;
-```
-
-Sin lo primero, las subidas grandes dan 413. Sin lo segundo, un lote con OCR
-que tarde más de un minuto muere con un 504 aunque el backend siga trabajando.
-
 Ojo: NPM corre dentro de un contenedor, así que `127.0.0.1` allí es él mismo, no
 el host. Si prefieres no depender de la IP de `docker0`, conecta el contenedor
 `pdf-clasificar-frontend-1` a la red de NPM y apunta al nombre del contenedor.
@@ -352,11 +321,10 @@ la interfaz de `docker0`, que sigue sin estar expuesta a internet.
 cd /opt/pdf-clasificar && ./scripts/deploy.sh
 ```
 
-Hace `git pull --ff-only`, reconstruye lo que haya cambiado y espera a los
-healthchecks. Las migraciones de la base de datos las aplica el propio backend
-al arrancar, así que no hay ningún paso manual.
+Hace `git pull --ff-only`, reconstruye lo que haya cambiado y espera al
+healthcheck.
 
-Corta el servicio unos segundos, mientras los contenedores se reemplazan. Si
+Corta el servicio unos segundos, mientras el contenedor se reemplaza. Si
 prefieres revisar antes qué va a entrar:
 
 ```bash
@@ -377,19 +345,18 @@ sólo actúa sobre este proyecto.
 | | |
 |---|---|
 | Estado | `docker compose ps` |
-| Logs en vivo | `docker compose logs -f backend` |
+| Logs en vivo | `docker compose logs -f` |
 | Últimas 100 líneas | `docker compose logs --tail 100` |
 | Reiniciar | `docker compose restart` |
 | Parar | `docker compose stop` |
 | Arrancar | `docker compose start` |
 | Consumo | `docker stats --no-stream $(docker compose ps -q)` |
-| Ocupación de los datos | `docker system df -v` |
 
-Los contenedores llevan `restart: unless-stopped`, así que vuelven solos tras un
+El contenedor lleva `restart: unless-stopped`, así que vuelve solo tras un
 reinicio del VPS. No hace falta ninguna unidad de systemd.
 
-Si paras con `docker compose stop`, siguen parados tras un reinicio hasta que
-los arranques a mano: es justo lo que quiere decir `unless-stopped`.
+Si lo paras con `docker compose stop`, sigue parado tras un reinicio hasta que
+lo arranques a mano: es justo lo que quiere decir `unless-stopped`.
 
 ### Comprobar que responde
 
@@ -397,38 +364,40 @@ La aplicación escucha en el puerto de `HTTP_PORT` y sólo en `127.0.0.1`. En
 **este VPS es el 8083**, porque el 8080 ya estaba cogido por otro proyecto:
 
 ```bash
-curl -s localhost:8083/api/health
+curl -sSI localhost:8083
 ```
 
-Contesta `{"status":"ok","database":"ok"}` cuando la API y la base de datos
-están sanas. Si no recuerdas el puerto, lo dicen el `.env` y los propios
-contenedores:
+Contesta `HTTP/1.1 200 OK`. Si no recuerdas el puerto, lo dicen el `.env` y el
+propio contenedor:
 
 ```bash
 grep HTTP_PORT .env
 docker compose ps          # columna PORTS: 127.0.0.1:8083->80/tcp
 ```
 
-Cuidado con `curl -s` contra el puerto equivocado: silencia el error de
-conexión y devuelve una línea **vacía**, que parece que la aplicación no
-responde cuando lo que falla es el puerto. Con `curl -sS` sí se ve el error.
+## Si vienes de la versión con backend
 
-## Copias de seguridad
-
-**De los datos de la aplicación no hace falta ninguna.** Son efímeros a
-propósito: un trabajo empieza al subir el Excel y termina al descargar el ZIP,
-momento en el que el servidor borra los PDF, los documentos y la lista de
-clientes; lo que alguien deja a medias caduca a las `PURGE_AFTER_HOURS`. En la
-base de datos no hay nada que valga la pena conservar de un día para otro.
-
-Lo único irreemplazable es el `.env`, porque contiene la contraseña de la base
-de datos. Guárdalo donde guardes el resto de secretos del VPS.
-
-Si aun así quieres una copia puntual de la base de datos:
+Hasta diciembre de 2026 la pila tenía además un backend y una base de datos.
+`deploy.sh` retira sus contenedores, pero **la primera vez hay que ejecutarlo dos
+veces**: en la primera todavía está corriendo el script antiguo, que no los
+retira. Para comprobar que sólo queda `frontend`:
 
 ```bash
-docker compose exec -T db pg_dump -U pdfclasificar pdfclasificar | gzip > ~/pdf-clasificar-$(date +%F).sql.gz
+docker compose ps
 ```
+
+Los volúmenes antiguos no se borran solos. No contienen nada que conservar —el
+backend borraba cada trabajo al descargar el ZIP, o al cabo de un día—, así que
+se pueden eliminar para recuperar el disco. No tiene vuelta atrás:
+
+```bash
+docker volume rm pdf-clasificar_db-data pdf-clasificar_storage
+```
+
+Las variables `POSTGRES_*`, `OCR_LANGUAGE`, `MAX_UPLOAD_BYTES`,
+`PURGE_AFTER_HOURS`, `BACKEND_*` y `DB_MEMORY` del `.env` ya no se usan. Y el
+vhost de nginx que ya esté instalado sigue valiendo tal cual: lo que se ha
+quitado del fichero del repositorio eran límites de subida que ahora sobran.
 
 ## Problemas frecuentes
 
@@ -438,20 +407,9 @@ el vhost lo enseña). La segunda, sólo en Rocky, AlmaLinux y RHEL con SELinux e
 `enforcing`: nginx tiene prohibido conectar por red y hace falta
 `sudo setsebool -P httpd_can_network_connect 1`; se reconoce porque `curl` a
 `127.0.0.1:PUERTO` funciona desde la máquina y a través de nginx no, con un
-`Permission denied` en `/var/log/nginx/error.log`. La tercera: la pila no está
-en pie (`docker compose ps`). Y si el vhost dice `localhost` en vez de
+`Permission denied` en `/var/log/nginx/error.log`. La tercera: el contenedor no
+está en pie (`docker compose ps`). Y si el vhost dice `localhost` en vez de
 `127.0.0.1`, nginx puede resolver a `::1`, donde el contenedor no escucha.
-
-**413 Request Entity Too Large.** Hay tres límites en serie y manda el más bajo:
-`MAX_UPLOAD_BYTES` en `.env`, `client_max_body_size` en `docker/nginx.conf` (el
-del contenedor) y `client_max_body_size` en el vhost del host. Súbelos los tres.
-
-**504 Gateway Time-out con lotes grandes.** Falta subir `proxy_read_timeout` en
-el vhost del host. El backend sigue trabajando; es nginx quien se cansa.
-
-**El backend se reinicia solo.** Probablemente el OOM killer. Confírmalo con
-`docker inspect pdf-clasificar-backend-1 --format '{{.State.OOMKilled}}'` y sube
-`BACKEND_MEMORY` en `.env`.
 
 **`unknown directive "http2"` al recargar nginx.** El vhost usa `http2 on;`,
 que existe desde nginx 1.25. En una version anterior hay que sustituir esa
@@ -468,12 +426,6 @@ ejecutas `git` con otro usuario. Lo correcto es darle la carpeta a ese usuario
 `safe.directory`: si el repositorio sigue siendo de root, el `git pull` del
 despliegue tampoco podrá escribir.
 
-**La pila no arranca y el log del backend habla de la base de datos.** Suele ser
-que `POSTGRES_PASSWORD` cambió después de crear el volumen: Postgres fija la
-contraseña al inicializarse y no la actualiza sola. O recuperas la antigua, o
-borras el volumen (`docker compose down -v`), que con datos efímeros no cuesta
-nada.
-
 **Se llena el disco.** Los logs están limitados a 30 MB por contenedor, así que
 casi siempre son imágenes viejas de *otros* proyectos. `docker system df` lo
 enseña. No lances `docker system prune -a` en un VPS compartido: se lleva las
@@ -482,10 +434,8 @@ imágenes de todo lo que esté parado en ese momento.
 ## Desinstalar
 
 ```bash
-cd /opt/pdf-clasificar && docker compose down -v
+cd /opt/pdf-clasificar && docker compose down
 ```
-
-`-v` borra también los volúmenes de datos, y sólo los de este proyecto.
 
 ```bash
 sudo rm -rf /opt/pdf-clasificar

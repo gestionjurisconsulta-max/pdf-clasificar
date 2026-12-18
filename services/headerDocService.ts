@@ -1,8 +1,9 @@
+import { HEADER_CHARS, SELF_TITLE, normalize } from './documentTypeService';
+
 /**
  * Número de documento leído de la LÍNEA DE CABECERA, sin palabra clave.
  *
- * Port de `backend/app/services/header_doc.py`, que a su vez viene de
- * `detect_header_doc` de DivisorPDF. Es la señal que le faltaba a la detección
+ * Viene de `detect_header_doc` de DivisorPDF. Es la señal que le faltaba a la detección
  * de continuaciones para separar dos facturas seguidas del mismo cliente:
  * `invoiceNumberService` sólo encuentra el número si va pegado a la palabra
  * "Factura" o "Albarán", y muchísimos proveedores imprimen únicamente la línea
@@ -171,22 +172,7 @@ export const readHeaderDoc = (text: string): HeaderDoc => {
  * A6-004757», «FACTURA Nº M6-001364»)?
  *
  * Lo usa `continuationService` como señal de corte: una hoja que encabeza su
- * propio título no es el detalle de la anterior. En el backend esto vive en
- * `document_type.py`, porque allí comparte el patrón con la clasificación entre
- * factura y albarán; aquí esa clasificación no existe, así que vive con lo
- * demás que se lee de la cabecera.
- *
- * Se exige que empiece la línea para no confundirlo con una referencia dentro
- * del cuerpo ("según nuestro albarán A-3312").
+ * propio título no es el detalle de la anterior.
  */
-const SELF_TITLE = /^[^\S\n]*(factura|albaran)(?:es)?[^\S\n]*(?:n[.ºo°]*[^\S\n]*)?(?::|(?=[a-z0-9][a-z0-9\-/.]*\d))/m;
-
-/** Cuánto texto se considera cabecera. Mismo valor que `document_type.py`. */
-const HEADER_CHARS = 400;
-
-/** Minúsculas y sin tildes, conservando los saltos de línea. */
-const normalizeForTitle = (text: string): string =>
-  (text ?? '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\S\n]+/g, ' ');
-
 export const declaresOwnTitle = (text: string): boolean =>
-  SELF_TITLE.test(normalizeForTitle(text).slice(0, HEADER_CHARS));
+  SELF_TITLE.test(normalize(text).slice(0, HEADER_CHARS));

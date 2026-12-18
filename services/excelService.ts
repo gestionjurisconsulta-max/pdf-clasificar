@@ -6,15 +6,19 @@ type Row = Record<string, unknown>;
 
 const CIF_REGEX = /[ABCDEFGHJNPQRSUVW0-9][0-9]{7}[0-9A-J]/i;
 
+/** Sin tildes: «Razón social» o «Denominación» valen igual que sin ellas. */
+const normalizeHeader = (header: string): string =>
+  header.toLowerCase().trim().normalize('NFD').replace(/\p{M}/gu, '');
+
 const matchesCifHeader = (header: string): boolean => {
-  const h = header.toLowerCase().trim();
+  const h = normalizeHeader(header);
   return h === 'cif' || h === 'nif' || h === 'b'
     || h.includes('cif') || h.includes('nif')
     || h.includes('identif') || h.includes('vat') || h.includes('tax');
 };
 
 const matchesNameHeader = (header: string): boolean => {
-  const h = header.toLowerCase().trim();
+  const h = normalizeHeader(header);
   return h === 'a'
     || h.includes('empresa') || h.includes('nombre') || h.includes('cliente')
     || h.includes('razon') || h.includes('social') || h.includes('denominacion')
