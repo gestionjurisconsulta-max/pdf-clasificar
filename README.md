@@ -146,7 +146,7 @@ tú agrupes no pasa por la detección automática.
 
 ## Desarrollo
 
-Requiere Node.js 20 o superior.
+Requiere Node.js 22.13 o superior (lo pide pdf.js).
 
 ```bash
 npm install

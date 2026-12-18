@@ -13,7 +13,9 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # pdfjs-dist 6 pide Node 22.13 o más: con Node 20 falta
+          # Promise.withResolvers y los tests que abren PDF fallan.
+          node-version: 22
           cache: npm
 
       - run: npm ci
