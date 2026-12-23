@@ -54,7 +54,7 @@ const readPdf = async (bytes: Uint8Array): Promise<string[]> => {
   return texts;
 };
 
-describe('dos facturas seguidas del mismo cliente en un PDF digital', () => {
+describe('dos facturas seguidas de la misma empresa en un PDF digital', () => {
   // El número va suelto en su columna y las columnas se escriben en desorden.
   const factura = (numero: string): [number, string][][] => [
     [[50, 'Distribuciones Norte SA']],

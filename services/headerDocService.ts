@@ -4,7 +4,7 @@ import { HEADER_CHARS, SELF_TITLE, normalize } from './documentTypeService';
  * Número de documento leído de la LÍNEA DE CABECERA, sin palabra clave.
  *
  * Viene de `detect_header_doc` de DivisorPDF. Es la señal que le faltaba a la detección
- * de continuaciones para separar dos facturas seguidas del mismo cliente:
+ * de continuaciones para separar dos facturas seguidas de la misma empresa:
  * `invoiceNumberService` sólo encuentra el número si va pegado a la palabra
  * "Factura" o "Albarán", y muchísimos proveedores imprimen únicamente la línea
  *

@@ -1,9 +1,9 @@
 # PdfClasificar
 
 Trocea PDF con muchas facturas y albaranes y reparte cada documento en la
-carpeta de su cliente.
+carpeta de su empresa.
 
-Todo se procesa en el navegador: los PDF y la lista de clientes **no salen del
+Todo se procesa en el navegador: los PDF y la lista de empresas **no salen del
 equipo**, salvo que se active expresamente el motor de IA (la app pide
 confirmación antes). No guarda nada, así que al recargar la página se empieza de
 cero. Cómo está montado, en [docs/arquitectura.md](docs/arquitectura.md).
@@ -43,7 +43,7 @@ vhost, cortafuegos y qué mirar cuando algo falla— están en
 
 ## Cómo funciona
 
-1. **Clientes** — subes un Excel con la lista de clientes. La primera hoja debe
+1. **Empresas** — subes un Excel con la lista de empresas. La primera hoja debe
    tener una columna con el CIF/NIF y otra con el nombre. Se detectan por el
    nombre de la cabecera (`CIF`, `NIF`, `Cliente`, `Razón social`…) y, si no hay
    cabecera reconocible, inspeccionando el contenido de las primeras filas.
@@ -60,8 +60,8 @@ vhost, cortafuegos y qué mirar cuando algo falla— están en
    carpeta— sin perder lo ya organizado.
 4. **División** — con el motor local, primero se detectan las facturas de varias
    hojas (ver abajo). Después cada documento se analiza para averiguar a qué
-   cliente pertenece y si es factura o albarán, y se exporta como PDF
-   independiente en `Facturas/<cliente>/` o `Albaranes/<cliente>/`. Lo que no se
+   empresa pertenece y si es factura o albarán, y se exporta como PDF
+   independiente en `Facturas/<empresa>/` o `Albaranes/<empresa>/`. Lo que no se
    ha podido identificar va a *Pendiente de asignar*.
 
 El resultado se descarga como ZIP o, en navegadores con File System Access API
@@ -77,9 +77,9 @@ El resultado se descarga como ZIP o, en navegadores con File System Access API
 | Requiere API key | No | Sí |
 
 El motor local extrae el texto embebido del PDF y, si la página es una imagen
-escaneada, le pasa OCR con Tesseract. Cuando el documento encaja con más de un
-cliente se marca como ambiguo y va a *Pendiente de asignar*, en vez de asignarlo
-al primero que coincida.
+escaneada, le pasa OCR con Tesseract. Cuando el documento encaja con más de una
+empresa se marca como ambiguo y va a *Pendiente de asignar*, en vez de asignarlo
+a la primera que coincida.
 
 ## Facturas de varias hojas
 
@@ -110,7 +110,7 @@ Nº DOCUMENTO   FECHA        CLIENTE              PÁG
 262000663      04/09/2026   LA CASA ALIMENT SL   1/1
 ```
 
-Sin leer esa línea, dos facturas seguidas del mismo cliente no tenían con qué
+Sin leer esa línea, dos facturas seguidas de la misma empresa no tenían con qué
 distinguirse y acababan en el mismo PDF. Se lee aparte del número con palabra
 clave, y las dos señales se complementan: una coge *"Factura Nº F-2026-0042"* y
 la otra, el número que va suelto en su columna. De la misma línea sale la
@@ -137,7 +137,7 @@ tú agrupes no pasa por la detección automática.
   estático sin ese endpoint. Para desplegarlo hace falta una función serverless.
 - **En modo IA las continuaciones las decide Gemini** (`isContinuation`), no las
   reglas de arriba, y no se distinguen los albaranes: todo va a *Facturas*.
-- **Dos facturas seguidas del mismo cliente se separan por su número**, y se
+- **Dos facturas seguidas de la misma empresa se separan por su número**, y se
   busca por tres caminos: la palabra clave, la línea de cabecera y el título
   propio de la página. Si ninguno de los tres deja nada legible, podrían unirse
   por error. El log detallado permite detectarlo.

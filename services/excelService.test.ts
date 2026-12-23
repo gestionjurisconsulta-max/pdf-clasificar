@@ -62,7 +62,7 @@ describe('parseCompanyRows', () => {
     expect(parseCompanyRows(rows).map(c => c.name)).toEqual(['Empresa Uno']);
   });
 
-  it('keeps every row when several clients share a name', () => {
+  it('keeps every row when several companies share a name', () => {
     const rows = [
       { Cliente: 'Grupo X', CIF: 'B12345678' },
       { Cliente: 'Grupo X', CIF: 'A87654321' }

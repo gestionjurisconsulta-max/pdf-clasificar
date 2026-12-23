@@ -12,7 +12,7 @@
 ```
 
 Todo el trabajo ocurre en el navegador. El VPS sólo entrega la web: no hay API,
-ni base de datos, ni volúmenes. **Los PDF y la lista de clientes no salen del
+ni base de datos, ni volúmenes. **Los PDF y la lista de empresas no salen del
 equipo de quien la usa**, salvo que active a propósito el motor AI GEMINI.
 
 Hasta diciembre de 2026 había además un modo Servidor, con un backend en Python
@@ -37,13 +37,13 @@ Esto tiene dos consecuencias que conviene saber:
    más abajo miran la línea. Si la hoja no trae texto, es un escaneo y va a OCR.
 3. `continuationService` decide qué hojas forman un mismo documento, PDF a PDF.
    Lo que el usuario haya unido a mano no pasa por aquí.
-4. `classifyService` mira **todas las hojas** de cada documento y saca el
-   cliente (`matchingService`), el número (`invoiceNumberService` y
+4. `classifyService` mira **todas las hojas** de cada documento y saca la
+   empresa (`matchingService`), el número (`invoiceNumberService` y
    `headerDocService`) y el tipo (`documentTypeService`).
 5. `mergeService` escribe un PDF por documento, en
-   `Facturas/<cliente>/` o `Albaranes/<cliente>/`.
+   `Facturas/<empresa>/` o `Albaranes/<empresa>/`.
 
-Cuando el texto encaja con varios clientes **no se elige el primero**: el
+Cuando el texto encaja con varias empresas **no se elige la primera**: el
 documento queda en *Pendiente de asignar*. Una factura en la carpeta equivocada
 cuesta más que una pendiente.
 

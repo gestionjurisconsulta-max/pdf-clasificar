@@ -82,8 +82,8 @@ describe('isContinuation', () => {
     expect(v.reason).toContain('otro número');
   });
 
-  it('NO continúa si aparece un CIF de cliente que no estaba', () => {
-    // Misma cabecera de emisor, sin número legible, pero otro cliente.
+  it('NO continúa si aparece un CIF de empresa que no estaba', () => {
+    // Misma cabecera de emisor, sin número legible, pero otra empresa.
     const v = isContinuation(readPageIdentity('CIF: B11111111 CLIENTE INDUSTRIAS LOPEZ CIF: A55555555'), actual);
     expect(v.continuation).toBe(false);
     expect(v.reason).toContain('CIF nuevo');
@@ -137,7 +137,7 @@ describe('groupByContinuation', () => {
     expect(grupos.map(g => g.indices)).toEqual([[0], [1]]);
   });
 
-  it('dos facturas seguidas del mismo cliente no se fusionan', () => {
+  it('dos facturas seguidas de la misma empresa no se fusionan', () => {
     const grupos = groupByContinuation([
       { index: 0, text: cabecera('ACEROS CIF: B12345678', 'F-2026-0041') },
       { index: 1, text: cabecera('ACEROS CIF: B12345678', 'F-2026-0042') }
@@ -169,7 +169,7 @@ describe('groupByContinuation', () => {
 
 describe('documentos que se declaran completos', () => {
   // Caso real: un albarán de una hoja ("Pág. 1 de 1") seguido de la factura de
-  // OTRO cliente. Si el OCR de la segunda hoja falla, sin esta regla la hoja
+  // OTRA empresa. Si el OCR de la segunda hoja falla, sin esta regla la hoja
   // parecería "sin identidad propia" y se pegaría al albarán anterior.
   const ALBARAN_COMPLETO = 'RUIBAL LOSADA CIF A59191197\nALBARAN: A6-004757 FECHA: 10/08/2026 Pag. 1 de 1\nLA CASA ALIMENT SL NIF: B67825950';
 
@@ -224,7 +224,7 @@ describe('facturas que no escriben la palabra "factura"', () => {
       'Base imponible 297,60  IVA 21% 62,50  TOTAL 360,10'
     ].join('\n');
 
-  it('dos facturas seguidas del mismo cliente no se fusionan', () => {
+  it('dos facturas seguidas de la misma empresa no se fusionan', () => {
     const grupos = groupByContinuation([
       { index: 0, text: tabular('262000663') },
       { index: 1, text: tabular('262000664', '05/09/2026') },

@@ -29,8 +29,8 @@ const dedupeByCif = (companies: Company[]): Company[] => {
 
 // Busca qué empresa de la base de datos coincide con el texto de una página.
 // Si más de una empresa distinta coincide, se marca como ambigua en vez de
-// devolver la primera encontrada, para evitar asignar una factura al cliente
-// equivocado por un CIF corto/parcial que también aparezca en otro CIF.
+// devolver la primera encontrada, para evitar asignar una factura a la empresa
+// equivocada por un CIF corto/parcial que también aparezca en otro CIF.
 export const findMatchingCompany = (
   pageText: string,
   companies: Company[],

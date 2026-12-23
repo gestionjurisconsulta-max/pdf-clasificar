@@ -127,7 +127,7 @@ const App: React.FC = () => {
   const [wasCancelled, setWasCancelled] = useState(false);
   const [finalZipUrl, setFinalZipUrl] = useState<string | null>(null);
   // Se indexa por nombre de CARPETA (ya saneado), no por `company.name`: dos
-  // clientes con el mismo nombre comparten carpeta y deben compartir estado.
+  // empresas con el mismo nombre comparten carpeta y deben compartir estado.
   const [companyStatus, setCompanyStatus] = useState<Record<string, boolean>>({});
 
   // Confirmación de lo que no tiene vuelta atrás. Una hoja eliminada sólo se
@@ -182,7 +182,7 @@ const App: React.FC = () => {
       setCompanies(db);
       setExcelFile(file);
       if (db.length === 0) {
-        const msg = "El Excel se ha leído, pero no se ha reconocido ninguna fila con CIF y nombre. Revisa que la primera hoja tenga cabeceras (por ejemplo CIF y Cliente).";
+        const msg = "El Excel se ha leído, pero no se ha reconocido ninguna fila con CIF y nombre. Revisa que la primera hoja tenga cabeceras (por ejemplo CIF y Empresa).";
         setExcelError(msg);
         addLog(msg);
       } else {
@@ -257,7 +257,7 @@ const App: React.FC = () => {
     // `files` es ya una copia: vaciar el input no la toca.
     e.target.value = '';
 
-    // Repetir un PDF duplicaría sus facturas en la carpeta del cliente. No se
+    // Repetir un PDF duplicaría sus facturas en la carpeta de la empresa. No se
     // prohíbe, porque es también la forma de recuperar una hoja eliminada.
     const isLoaded = (f: File) => pdfSources.some(p => p.name === f.name && p.size === f.size);
     const repeated = files.filter(isLoaded);
@@ -637,7 +637,7 @@ const App: React.FC = () => {
             const texts: string[] = [];
             for (const page of batch) {
               // Si ya se leyó al detectar continuaciones, no se vuelve a extraer. Si
-              // una hoja no se puede leer, las demás aún pueden decir el cliente.
+              // una hoja no se puede leer, las demás aún pueden decir la empresa.
               const text = textCache.get(page.index) ?? await readText(page).catch(e => {
                 addLog(`No se ha podido leer la página ${pageName(page)}: ${errorMessage(e)}`);
                 return '';
@@ -669,7 +669,7 @@ const App: React.FC = () => {
 
         // Actualizar el log principal con el resultado. La ambigüedad se
         // distingue del "no hay nada": no es lo mismo revisar una factura sin
-        // CIF que una con dos clientes conocidos compitiendo.
+        // CIF que una con dos empresas conocidas compitiendo.
         matchInfo = matchedCompany
           ? `MATCH ENCONTRADO: ${matchedCompany.name} (CIF: ${matchedCompany.cif})`
           : ambiguousInfo
@@ -711,8 +711,8 @@ const App: React.FC = () => {
       for (const inv of results) {
         const bytes = await createMergedPdf(sources, inv.pages);
         // Los albaranes van a su propia rama; las facturas (y lo no clasificado)
-        // a la suya. Dentro, una carpeta por cliente. Las carpetas se crean a
-        // demanda: así no quedan carpetas de cliente vacías.
+        // a la suya. Dentro, una carpeta por empresa. Las carpetas se crean a
+        // demanda: así no quedan carpetas de empresa vacías.
         const base = baseFolderFor(inv.docType);
         const folderName = sanitizeName(inv.companyName);
         const safeInv = sanitizeName(inv.invoiceNumber);
@@ -1135,7 +1135,7 @@ const App: React.FC = () => {
                       {dirHandle && !finalZipUrl && (
                         <p className="text-[12px] font-semibold text-green-700 uppercase tracking-wide leading-relaxed">Archivos escritos en la carpeta {dirHandle.name}</p>
                       )}
-                      <p className="text-[12px] text-slate-500 leading-loose">El ZIP mantiene la estructura de carpetas por cliente.</p>
+                      <p className="text-[12px] text-slate-500 leading-loose">El ZIP mantiene la estructura de carpetas por empresa.</p>
                    </div>
                    <div className={`flex-1 bg-white p-8 rounded-3xl shadow-xl border border-slate-100 flex flex-col transition-all duration-500 ${showFolders ? 'max-h-[400px]' : 'h-20'}`}>
                       <h3 className="text-[12px] font-semibold text-slate-600 uppercase tracking-wide text-center mb-6 flex items-center justify-center gap-4 cursor-pointer" onClick={() => setShowFolders(!showFolders)}>
@@ -1143,7 +1143,7 @@ const App: React.FC = () => {
                       </h3>
                       {showFolders && (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 overflow-y-auto px-4 custom-scrollbar-pro pb-4">
-                           {/* Se agrupa por nombre de carpeta: varios clientes con el
+                           {/* Se agrupa por nombre de carpeta: varias empresas con el
                                mismo nombre comparten una sola carpeta y aquí una sola fila. */}
                            {Array.from(new Set(companies.map(c => sanitizeName(c.name))).add(PENDING_FOLDER)).map(folder => (
                              <div key={folder} className={`p-4 rounded-2xl border-2 flex items-center gap-4 transition-all ${companyStatus[folder] ? 'bg-green-50 border-green-100 text-green-700 shadow-sm' : 'bg-slate-50 border-slate-100 text-slate-300 opacity-40 grayscale'}`}>
@@ -1268,7 +1268,7 @@ const App: React.FC = () => {
          <div className="flex items-center gap-4">
             <span className="text-slate-500 flex items-center gap-2"><i className="fas fa-circle text-[3px] text-green-500"></i> v{APP_VERSION}</span>
             <span className="hidden md:inline text-slate-200">|</span>
-            <span className="hidden md:inline text-slate-500">Las facturas se organizan por cliente en carpetas.</span>
+            <span className="hidden md:inline text-slate-500">Las facturas se organizan por empresa en carpetas.</span>
          </div>
          <div className="flex gap-4">
             <span className="bg-slate-50 px-2 py-1 rounded text-slate-500">{companies.length} EMPRESAS</span>

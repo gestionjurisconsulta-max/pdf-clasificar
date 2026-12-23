@@ -13,11 +13,11 @@ export interface Classification extends MatchResult {
 }
 
 /**
- * Cliente, número y tipo de un documento, a partir del texto de TODAS sus hojas.
+ * Empresa, número y tipo de un documento, a partir del texto de TODAS sus hojas.
  *
  * Mirar sólo la primera dejaba en «Pendiente de asignar» las facturas que
- * imprimen el CIF del cliente en la última. El cliente se busca en el conjunto:
- * si dos hojas apuntan a clientes distintos queda como ambiguo, que es mejor que
+ * imprimen el CIF de la empresa en la última. La empresa se busca en el conjunto:
+ * si dos hojas apuntan a empresas distintas queda como ambiguo, que es mejor que
  * quedarse con el primero. El número y el tipo son los de la primera hoja que
  * los diga.
  */

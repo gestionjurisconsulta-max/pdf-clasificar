@@ -5,8 +5,8 @@
  * pdf.js los da en el orden en que el programa que generó el PDF los fue
  * escribiendo, que no tiene por qué ser el de lectura, y sin saltos de línea.
  * Pegarlos todos seguidos rompía las reglas que miran la línea: la cabecera
- * «<Nº> <FECHA> <CLIENTE> <PÁG>» no se reconocía y dos facturas seguidas del
- * mismo cliente acababan en un solo PDF. Aquí se ordenan por su posición en la
+ * «<Nº> <FECHA> <CLIENTE> <PÁG>» no se reconocía y dos facturas seguidas de la
+ * misma empresa acababan en un solo PDF. Aquí se ordenan por su posición en la
  * hoja, que es lo que ve quien la lee.
  */
 

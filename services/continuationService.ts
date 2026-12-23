@@ -28,7 +28,7 @@ export interface PageIdentity {
   /**
    * Número leído de la línea de cabecera, sin depender de que vaya pegado a la
    * palabra "Factura" (ver `headerDocService`). Es el canal que separa dos
-   * facturas seguidas del mismo cliente cuando `invoiceNumber` sale vacío.
+   * facturas seguidas de la misma empresa cuando `invoiceNumber` sale vacío.
    */
   headerNumber: string;
   /** La página encabeza su propio título («ALBARÁN: A6-004757»). */
@@ -174,7 +174,7 @@ export const isContinuation = (page: PageIdentity, current: PageIdentity | null)
   }
 
   // Sin número propio. Si aporta algún CIF que la factura en curso no tenía,
-  // es una factura nueva: lo más probable es que sea otro cliente.
+  // es una factura nueva: lo más probable es que sea otra empresa.
   const nuevos = page.cifs.filter(c => !current.cifs.includes(c));
   if (nuevos.length > 0) {
     return { continuation: false, reason: `aparece un CIF nuevo (${nuevos.join(', ')})` };

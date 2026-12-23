@@ -7,13 +7,13 @@ const companies = [
 ];
 
 describe('classifyDocument', () => {
-  it('encuentra el cliente aunque su CIF sólo salga en la última hoja', () => {
+  it('encuentra la empresa aunque su CIF sólo salga en la última hoja', () => {
     const doc = classifyDocument(['Factura: F-500\nPágina 1 de 2', 'Página 2 de 2\nCIF: B12345674'], companies);
     expect(doc.company?.name).toBe('Cliente Uno SL');
     expect(doc.number).toBe('F-500');
   });
 
-  it('deja como ambiguo un documento cuyas hojas apuntan a clientes distintos', () => {
+  it('deja como ambiguo un documento cuyas hojas apuntan a empresas distintas', () => {
     const doc = classifyDocument(['Factura: F-500\nCIF B12345674', 'CIF B87654321'], companies);
     expect(doc.company).toBeNull();
     expect(doc.ambiguous).toBe(true);
