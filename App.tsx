@@ -459,7 +459,7 @@ const App: React.FC = () => {
   };
 
   const processAndDivide = async () => {
-    if (companies.length === 0) return alert("Sube primero el Excel de clientes.");
+    if (companies.length === 0) return alert("Sube primero el Excel de empresas.");
     if (pdfSources.length === 0) return alert("Sube primero el PDF a clasificar.");
     if (pages.length === 0) return alert("No queda ninguna página que procesar.");
 
@@ -958,7 +958,7 @@ const App: React.FC = () => {
             <div className="h-full flex flex-col md:flex-row items-center justify-center gap-6 max-w-5xl mx-auto py-10">
               <div className="flex-1 w-full bg-white p-8 rounded-3xl shadow-xl border border-slate-100 text-center transition-all hover:scale-[1.01]">
                 <div className="w-16 h-16 bg-brand-50 text-brand-500 rounded-2xl flex items-center justify-center text-2xl mb-6 mx-auto"><i className="fas fa-table-list"></i></div>
-                <h3 className="text-xl font-semibold mb-4 uppercase tracking-tighter">1. Clientes</h3>
+                <h3 className="text-xl font-semibold mb-4 uppercase tracking-tighter">1. Empresas</h3>
                 <label className="block w-full py-8 border-2 border-dashed border-slate-100 rounded-3xl cursor-pointer hover:bg-brand-50 transition-all">
                   <span className="text-[12px] font-semibold text-slate-500 uppercase">{excelFile ? excelFile.name : "Subir Excel"}</span>
                   <input type="file" accept=".xlsx,.xlsm,.xls,.csv" onChange={handleExcelUpload} className="hidden" />
@@ -968,7 +968,7 @@ const App: React.FC = () => {
                     <i className="fas fa-triangle-exclamation mr-2"></i>{excelError}
                   </p>
                 ) : companies.length > 0 && (
-                  <p className="mt-4 text-[12px] font-semibold text-green-700 uppercase tracking-wide">{companies.length} clientes cargados</p>
+                  <p className="mt-4 text-[12px] font-semibold text-green-700 uppercase tracking-wide">{companies.length} empresas cargadas</p>
                 )}
               </div>
               <div className="flex-1 w-full bg-white p-8 rounded-3xl shadow-xl border border-slate-100 text-center transition-all hover:scale-[1.01]">
@@ -1175,11 +1175,11 @@ const App: React.FC = () => {
                   para no duplicar la subida. */}
               {step !== ProcessingStep.IDLE && (
               <div className="space-y-3">
-                <h3 className="text-[12px] font-semibold text-slate-500 uppercase tracking-wide px-1">Clientes</h3>
+                <h3 className="text-[12px] font-semibold text-slate-500 uppercase tracking-wide px-1">Empresas</h3>
                 <label className={`w-full py-4 px-4 border-2 border-dashed rounded-3xl flex items-center gap-3 cursor-pointer transition-all ${companies.length > 0 ? 'bg-green-50 border-green-200 text-green-700' : 'border-slate-100 text-slate-500 hover:bg-slate-50'}`}>
                   <i className={`fas ${companies.length > 0 ? 'fa-check-circle' : 'fa-table-list'} text-base`}></i>
                   <span className="text-[12px] font-semibold uppercase leading-tight">
-                    {companies.length > 0 ? `${companies.length} clientes cargados` : 'Subir Excel de clientes'}
+                    {companies.length > 0 ? `${companies.length} empresas cargadas` : 'Subir Excel de empresas'}
                   </span>
                   <input type="file" accept=".xlsx,.xlsm,.xls,.csv" onChange={handleExcelUpload} className="hidden" />
                 </label>
@@ -1271,7 +1271,7 @@ const App: React.FC = () => {
             <span className="hidden md:inline text-slate-500">Las facturas se organizan por cliente en carpetas.</span>
          </div>
          <div className="flex gap-4">
-            <span className="bg-slate-50 px-2 py-1 rounded text-slate-500">{companies.length} CLIENTES</span>
+            <span className="bg-slate-50 px-2 py-1 rounded text-slate-500">{companies.length} EMPRESAS</span>
             <span className="bg-brand-50 px-2 py-1 rounded text-brand-600">{pages.length} HOJAS</span>
          </div>
       </footer>
